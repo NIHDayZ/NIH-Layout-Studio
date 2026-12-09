@@ -15,6 +15,8 @@ export interface WidgetPropertySchema {
 }
 
 const Common: WidgetPropertySchema[] = [
+	// Provenance: these fields are present in accepted DayZ layout sources and exercised by the native preview.
+	{ name: "Name", label: "Name", category: "Common", editor: "text", source: "verified-layout" },
 	{ name: "visible", label: "Visible", category: "Common", editor: "boolean", defaultValue: "1", source: "workbench" },
 	{ name: "disabled", label: "Disabled", category: "Common", editor: "boolean", defaultValue: "0", source: "api" },
 	{ name: "clipchildren", label: "Clip children", category: "Common", editor: "boolean", defaultValue: "0", source: "workbench" },
@@ -23,7 +25,7 @@ const Common: WidgetPropertySchema[] = [
 	{ name: "ignoregloballv", label: "Ignore global LV", category: "Common", editor: "boolean", defaultValue: "0", source: "workbench" },
 	{ name: "keepsafezone", label: "Keep aligned in safe zone", category: "Layout", editor: "boolean", defaultValue: "0", source: "workbench" },
 	{ name: "position", label: "Position", category: "Layout", editor: "text", defaultValue: "0 0", source: "workbench" },
-	{ name: "size", label: "Size", category: "Layout", editor: "text", defaultValue: "1 1", source: "layout-studio" },
+	{ name: "size", label: "Size", category: "Layout", editor: "text", defaultValue: "1 1", source: "verified-layout" },
 	{ name: "halign", label: "Horizontal alignment", category: "Layout", editor: "enum", options: ["left_ref", "center_ref", "right_ref"], source: "workbench" },
 	{ name: "valign", label: "Vertical alignment", category: "Layout", editor: "enum", options: ["top_ref", "center_ref", "bottom_ref"], source: "workbench" },
 	{ name: "hexactpos", label: "Use physical coordinates (horizontal)", category: "Layout", editor: "boolean", defaultValue: "0", source: "workbench" },
@@ -37,11 +39,11 @@ const Common: WidgetPropertySchema[] = [
 	{ name: "draggable", label: "Can be dragged", category: "Behavior", editor: "boolean", defaultValue: "0", source: "workbench" },
 	{ name: "scriptclass", label: "User script class", category: "Behavior", editor: "text", source: "workbench" },
 	{ name: "style", label: "Style", category: "Appearance", editor: "text", source: "workbench" },
-	{ name: "color", label: "Color", category: "Appearance", editor: "color", defaultValue: "1 1 1 1", source: "layout-studio" }
+	{ name: "color", label: "Color", category: "Appearance", editor: "color", defaultValue: "1 1 1 1", source: "verified-layout" }
 ];
 
 const Text: WidgetPropertySchema[] = [
-	{ name: "text", label: "Text", category: "Text", editor: "text", source: "layout-studio" },
+	{ name: "text", label: "Text", category: "Text", editor: "text", source: "verified-layout" },
 	{ name: "font", label: "Font", category: "Text", editor: "font", source: "workbench" },
 	{ name: "text color", label: "Text color", category: "Text", editor: "color", source: "workbench" },
 	{ name: "text offset", label: "Text offset", category: "Text", editor: "text", source: "workbench" },

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { LayoutNode, LayoutProperty } from "../model/LayoutTypes";
 import type { ResolvedImageResource } from "../project/ProjectTypes";
 import { FindWidgetPropertySchema, GetWidgetSchema, type WidgetPropertySchema } from "../schema/WidgetSchema";
+import { ClassifyWidgetProperties, type WidgetPropertyCatalog } from "../metadata/WidgetPropertyMetadata";
 
 export interface FontResourceOption {
 	value: string;
@@ -16,6 +17,10 @@ export interface StyleResourceOption {
 	widgetType: string;
 	source: "project" | "dependency" | "vanilla";
 	sourceLabel?: string;
+	/** Identifies native catalog names vs stylesheet definitions indexed by Studio. */
+	origin?: "native-catalog" | "indexed-file";
+	/** Indexed .styles file inside the loaded project, mod, or vanilla GUI resource tree. */
+	sourcePath?: string;
 }
 
 export interface ImageResourceOption {
@@ -39,15 +44,21 @@ interface PropertyInspectorProps {
 	fontOptions: FontResourceOption[];
 	imageSetOptions: ImageSetResourceOption[];
 	styleOptions: StyleResourceOption[];
+	/** Optional complete native/reference catalog; absence is NOT proof of invalid properties. */
+	propertyCatalog?: WidgetPropertyCatalog;
 }
 
-const groups: { title: string; properties: string[] }[] = [
-	{ title: "Layout", properties: ["position", "size", "halign", "valign", "hexactpos", "vexactpos", "hexactsize", "vexactsize", "priority", "clipchildren"] },
-	{ title: "Appearance", properties: ["visible", "color", "style", "image0", "image1", "image2", "image3", "image4", "image5", "image6", "image7", "imageTexture", "mode", "stretch", "stretch mode", "fixaspect"] },
-	{ title: "Text", properties: ["text", "font", "exact text", "exact text size", "bold text", "text halign", "text valign", "shadow size", "shadow color", "shadow offset"] },
-	{ title: "Behavior", properties: ["ignorepointer", "draggable", "scriptclass", "no focus"] },
-	{ title: "Content Layout", properties: ["Padding", "Margin", "Size To Content H", "Size To Content V", "content_halign", "content_valign", "Columns", "Rows", "Spacing", "orientation"] }
-];
+function ResourceOriginLabel(source: "project" | "dependency" | "vanilla", sourceLabel?: string) {
+	if (source === "vanilla")
+		return "Vanilla DayZ resource";
+	if (source === "project")
+		return sourceLabel ? `Project · ${sourceLabel}` : "Current project resource";
+	return sourceLabel ? `Dependency · ${sourceLabel}` : "Dependency mod resource";
+}
+
+function ResourceProvenance({ source, sourceLabel, fallback }: { source?: "project" | "dependency" | "vanilla"; sourceLabel?: string; fallback: string }) {
+	return <div className={`nih-resource-origin${source ? " is-resolved" : " is-unresolved"}`} title={source ? "Resource location as indexed by the current Studio workspace" : "Source could not be matched in currently indexed resources; original layout value is preserved."}>{source ? ResourceOriginLabel(source, sourceLabel) : fallback}</div>;
+}
 
 function StripLayoutQuotes(rawValue: string) {
 	const trimmed = rawValue.trim();
@@ -96,8 +107,8 @@ function FontValueEditor({ property, options, onCommit }: { property: LayoutProp
 		setManualValue(nextValue);
 	}, [property.rawValue, property.name, options]);
 
-	if (options.length === 0)
-		return <EditableValue property={property} onCommit={onCommit} />;
+	// Keep the font selector visible even when this workspace indexes no fonts.
+	// Preserve and expose the raw reference instead of fabricating candidates.
 
 	const selectedValue = manual ? "__custom__" : (matchedOption?.value ?? "__custom__");
 	function CommitManual() {
@@ -135,7 +146,7 @@ function FontValueEditor({ property, options, onCommit }: { property: LayoutProp
 						{options.filter((option) => option.source === "vanilla").map((option) => <option key={`vanilla:${option.value}`} value={option.value}>{option.label.replace(/ — Vanilla$/, "")}</option>)}
 					</optgroup>
 				)}
-				<option value="__custom__">Custom / unresolved…</option>
+				<option value="__custom__">{options.length === 0 ? "No fonts indexed — edit reference below" : "Custom / unresolved…"}</option>
 			</select>
 			{manual && (
 				<input
@@ -154,7 +165,8 @@ function FontValueEditor({ property, options, onCommit }: { property: LayoutProp
 					}}
 				/>
 			)}
-			<span className="font-option-hint">{options.length} resolved fonts</span>
+			<ResourceProvenance source={matchedOption?.source} sourceLabel={matchedOption?.sourceLabel} fallback="Font not matched in loaded resources · raw reference preserved" />
+			<span className="font-option-hint">{options.length === 0 ? "No font files indexed in loaded project, dependencies or vanilla resources" : `${options.length} indexed fonts`}</span>
 		</div>
 	);
 }
@@ -270,7 +282,8 @@ function ImageSetValueEditor({ property, options, onCommit }: { property: Layout
 					onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
 				/>
 			)}
-			<span className="font-option-hint">{activeSet ? `${activeSet.images.length} images · ${activeSet.source}` : `${options.length} imagesets`}</span>
+			<ResourceProvenance source={!manual && activeImage ? activeSet?.source : undefined} sourceLabel={activeSet?.sourceLabel} fallback="Image not matched in loaded resources · raw reference preserved" />
+			<span className="font-option-hint">{activeSet ? `${activeSet.images.length} images in set` : `${options.length} indexed imagesets`}</span>
 		</div>
 	);
 }
@@ -353,6 +366,69 @@ function EditableValue({ property, onCommit }: { property: LayoutProperty; onCom
 	);
 }
 
+/** Edit a two-axis raw value without normalizing the untouched token. */
+function TwoAxisValueEditor({ property, onCommit }: { property: LayoutProperty; onCommit: (value: string) => void }) {
+	const sourceTokens = property.rawValue.trim().split(/\s+/);
+	const [values, setValues] = useState<string[]>(sourceTokens);
+	const cancelCommitRef = useRef(false);
+	useEffect(() => {
+		cancelCommitRef.current = false;
+		setValues(property.rawValue.trim().split(/\s+/));
+	}, [property.rawValue, property.name]);
+	const numeric = sourceTokens.length === 2 && sourceTokens.every((value) => value.length > 0 && Number.isFinite(Number(value)));
+	if (!numeric)
+		return <EditableValue property={property} onCommit={onCommit} />;
+
+	function Commit(index: number) {
+		if (cancelCommitRef.current) {
+			cancelCommitRef.current = false;
+			return;
+		}
+		const editedValue = values[index]?.trim() ?? "";
+		if (editedValue === "" || !Number.isFinite(Number(editedValue))) {
+			setValues(sourceTokens);
+			return;
+		}
+		if (editedValue === sourceTokens[index])
+			return;
+		const next = [...sourceTokens];
+		next[index] = editedValue;
+		onCommit(next.join(" "));
+	}
+
+	return (
+		<div className="nih-axis-pair">
+			{["X", "Y"].map((axis, index) => (
+				<label className="nih-axis-field" key={axis}>
+					<span>{property.name.toLowerCase() === "size" ? (index === 0 ? "W" : "H") : axis}</span>
+					<input
+						className="property-input"
+						type="text"
+						inputMode="decimal"
+						value={values[index] ?? ""}
+						aria-label={`${property.name} ${axis}`}
+						onChange={(event) => {
+							const next = [...values];
+							next[index] = event.target.value;
+							setValues(next);
+						}}
+						onBlur={() => Commit(index)}
+						onKeyDown={(event) => {
+							if (event.key === "Enter")
+								event.currentTarget.blur();
+							else if (event.key === "Escape") {
+								cancelCommitRef.current = true;
+								setValues(sourceTokens);
+								event.currentTarget.blur();
+							}
+						}}
+					/>
+				</label>
+			))}
+		</div>
+	);
+}
+
 function BooleanValueEditor({ property, onCommit }: { property: LayoutProperty; onCommit: (value: string) => void }) {
 	const checked = property.rawValue.trim() !== "0" && property.rawValue.trim().toLowerCase() !== "false";
 	return <label className="boolean-property-editor"><input type="checkbox" checked={checked} onChange={(event) => onCommit(event.target.checked ? "1" : "0")} /><span>{checked ? "On" : "Off"}</span></label>;
@@ -393,18 +469,26 @@ function StyleValueEditor({ property, widgetType, options, onCommit }: { propert
 	const compatible = options.filter((option) => option.widgetType.replace(/Class$/i, "").toLowerCase() === normalizedWidget);
 	const matched = compatible.find((option) => option.name.toLowerCase() === current.toLowerCase());
 	return (
+		<div className="nih-style-resource-editor">
 		<select className="property-select" value={matched?.name ?? "__custom__"} onChange={(event) => { if (event.target.value !== "__custom__") onCommit(event.target.value); }}>
 			{compatible.some((option) => option.source === "project") && <optgroup label="Project styles">{compatible.filter((option) => option.source === "project").map((option) => <option key={`project:${option.widgetType}:${option.name}`} value={option.name}>{option.name}</option>)}</optgroup>}
 			{compatible.some((option) => option.source === "dependency") && <optgroup label="Dependency styles">{compatible.filter((option) => option.source === "dependency").map((option) => <option key={`dep:${option.sourceLabel ?? "dependency"}:${option.widgetType}:${option.name}`} value={option.name}>{option.name} — {option.sourceLabel ?? "Dependency"}</option>)}</optgroup>}
 			{compatible.some((option) => option.source === "vanilla") && <optgroup label="Vanilla styles">{compatible.filter((option) => option.source === "vanilla").map((option) => <option key={`vanilla:${option.widgetType}:${option.name}`} value={option.name}>{option.name}</option>)}</optgroup>}
 			<option value="__custom__">{matched ? "Custom / unresolved…" : (current || "Custom / unresolved…")}</option>
 		</select>
+		{matched?.origin === "native-catalog"
+			? <div className="nih-resource-origin is-resolved" title="Style name supplied by the native Enfusion vanilla style catalog; its .styles definition has not been indexed in Studio.">Native Enfusion style catalog · definition not indexed</div>
+			: <ResourceProvenance source={matched?.source} sourceLabel={matched?.sourceLabel} fallback="Style not matched in loaded resources · raw reference preserved" />}
+		{matched?.sourcePath && <div className="nih-resource-origin" title={`Indexed stylesheet: ${matched.sourcePath}`}>Stylesheet: {matched.sourcePath}</div>}
+		</div>
 	);
 }
 
 function PropertyValueEditor({ property, widgetType, fontOptions, imageSetOptions, styleOptions, onCommit }: { property: LayoutProperty; widgetType: string; fontOptions: FontResourceOption[]; imageSetOptions: ImageSetResourceOption[]; styleOptions: StyleResourceOption[]; onCommit: (value: string) => void }) {
 	const name = property.name.toLowerCase();
 	const schema = FindWidgetPropertySchema(widgetType, property.name);
+	if (name === "position" || name === "size")
+		return <TwoAxisValueEditor property={property} onCommit={onCommit} />;
 	if (name === "style")
 		return <StyleValueEditor property={property} widgetType={widgetType} options={styleOptions} onCommit={onCommit} />;
 	if (name === "font")
@@ -490,7 +574,7 @@ function CustomPropertyAdder({ node, onAddProperty }: { node: LayoutNode; onAddP
 	);
 }
 
-export function PropertyInspector({ node, onRename, onPropertyChange, onAddProperty, onDeleteProperty, fontOptions, imageSetOptions, styleOptions }: PropertyInspectorProps) {
+export function PropertyInspector({ node, onRename, onPropertyChange, onAddProperty, onDeleteProperty, fontOptions, imageSetOptions, styleOptions, propertyCatalog }: PropertyInspectorProps) {
 	const [editName, setEditName] = useState(node?.name ?? "");
 	const [newName, setNewName] = useState("");
 	const [newValue, setNewValue] = useState("");
@@ -505,36 +589,39 @@ export function PropertyInspector({ node, onRename, onPropertyChange, onAddPrope
 	const schema = GetWidgetSchema(node.type);
 	const existingNames = new Set(node.properties.map((property) => property.name.toLowerCase()));
 	const availableProperties = schema.filter((property) => !existingNames.has(property.name.toLowerCase()));
-	const Editor = (property: LayoutProperty) => <PropertyValueEditor property={property} widgetType={node.type} fontOptions={fontOptions} imageSetOptions={imageSetOptions} styleOptions={styleOptions} onCommit={(value) => onPropertyChange(node, property.name, value)} />;
+	const Editor = (property: LayoutProperty, rawOnly = false) => rawOnly ? <EditableValue property={property} onCommit={(value) => onPropertyChange(node, property.name, value)} /> : <PropertyValueEditor property={property} widgetType={node.type} fontOptions={fontOptions} imageSetOptions={imageSetOptions} styleOptions={styleOptions} onCommit={(value) => onPropertyChange(node, property.name, value)} />;
+	const classifiedProperties = ClassifyWidgetProperties(node.type, node.properties, schema, propertyCatalog);
 	const Label = (property: LayoutProperty) => {
 		const definition = FindWidgetPropertySchema(node.type, property.name);
 		return <label title={definition?.description ?? property.name}>{definition?.label ?? property.name}{definition?.source !== "layout-studio" && <span className="schema-source-dot" title={definition?.source === "workbench" ? "Property metadata recovered from Workbench" : definition?.source === "api" ? "Property supported by Bohemia widget API / flags" : "Property verified in real DayZ ImageWidget layouts"}>●</span>}</label>;
 	};
+	const friendlyName = node.properties.find((property) => property.name.toLowerCase() === "name")?.value?.trim() || node.name;
 	return (
 		<div className="inspector">
 			<div className="inspector-heading">
-				<input
-					className="widget-name-input"
-					value={editName}
-					onChange={(event) => setEditName(event.target.value)}
-					onBlur={() => onRename(node, editName)}
-					onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") { setEditName(node.name); event.currentTarget.blur(); } }}
-				/>
-				<span>{node.type}</span>
-				<span>line {node.line}</span>
+				<div className="nih-inspector-friendly-name" title={friendlyName}>{friendlyName}</div>
+				<div className="nih-inspector-meta">{node.type} · Line {node.line}</div>
+				<details className="nih-inspector-identity">
+					<summary>Declaration identifier</summary>
+					<input
+						aria-label="Declaration identifier"
+						className="widget-name-input"
+						value={editName}
+						onChange={(event) => setEditName(event.target.value)}
+						onBlur={() => onRename(node, editName)}
+						onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") { setEditName(node.name); event.currentTarget.blur(); } }}
+					/>
+				</details>
 			</div>
 			{(() => {
-				const categoryOrder = ["Common", "Layout", "Appearance", "Text", "Image", "Button", "Behavior", "Navigation", "Content Layout", "Scroll", "Slider", "Advanced"];
-				const buckets = new Map<string, LayoutProperty[]>();
-				for (const property of node.properties) {
-					const definition = FindWidgetPropertySchema(node.type, property.name);
-					let category = definition?.category;
-					if (!category) {
-						const legacyGroup = groups.find((group) => group.properties.some((name) => name.toLowerCase() === property.name.toLowerCase()));
-						category = legacyGroup?.title ?? "Advanced";
-					}
+				const categoryOrder = ["Common", "Layout", "Appearance", "Text", "Image", "Button", "Behavior", "Navigation", "Content Layout", "Scroll", "Slider", "Advanced", "Unverified Properties", "Unknown Properties"];
+				const buckets = new Map<string, typeof classifiedProperties>();
+				for (const classified of classifiedProperties) {
+					const category = classified.state === "unknown" ? "Unknown Properties" :
+						classified.state === "unverified" ? "Unverified Properties" :
+						(classified.definition?.category ?? "Advanced");
 					const rows = buckets.get(category) ?? [];
-					rows.push(property);
+					rows.push(classified);
 					buckets.set(category, rows);
 				}
 				return [...buckets.entries()].sort(([a], [b]) => {
@@ -542,16 +629,20 @@ export function PropertyInspector({ node, onRename, onPropertyChange, onAddPrope
 					const bi = categoryOrder.indexOf(b);
 					return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi) || a.localeCompare(b);
 				}).map(([category, rows]) => (
-					<section className="property-group" key={category}>
-						<div className="property-group-title">{category}</div>
-						{rows.map((property, index) => (
-							<div className="property-row" key={`${property.name}-${index}`}>
-								{Label(property)}
-								{Editor(property)}
-								<button className="property-delete" title={`Delete ${property.name}`} onClick={() => onDeleteProperty(node, property.name)}>×</button>
-							</div>
-						))}
-					</section>
+					<details className="property-group nih-inspector-section" key={`${node.id}:${category}`} open>
+						<summary className="property-group-title">{category} <span className="nih-group-count">{rows.length}</span>{category === "Unverified Properties" && <span title="Metadata coverage is incomplete; these source properties may be valid.">ⓘ</span>}</summary>
+						<div className="nih-group-fields">
+							{category === "Unverified Properties" && <p className="nih-metadata-note">Metadata coverage is incomplete. These source properties may be valid; their original names and values are preserved.</p>}
+							{category === "Unknown Properties" && <p className="nih-metadata-note">Not found in the available verified catalog. The raw source remains editable and is not automatically removed.</p>}
+							{rows.map(({ property, state }, index) => (
+								<div className="property-row" key={`${property.name}-${index}`}>
+									{state === "recognized" ? Label(property) : <label title={state === "unknown" ? "Not in a complete verified catalog. Raw source preserved." : "Not verified by available metadata. Raw source preserved."}>{property.rawName || property.name}</label>}
+									{Editor(property, state !== "recognized")}
+									<button className="property-delete" title={`Delete ${property.name}`} onClick={() => onDeleteProperty(node, property.name)}>×</button>
+								</div>
+							))}
+						</div>
+					</details>
 				));
 			})()}
 			<section className="property-group add-property-group">
