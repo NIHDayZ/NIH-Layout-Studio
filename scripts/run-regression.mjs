@@ -8,6 +8,7 @@ const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const required = [
 	'typecheck',
 	'build',
+	'test:native-connection',
 	'test:geometry-engine',
 	'test:grid-layout',
 	'test:layout-ids',

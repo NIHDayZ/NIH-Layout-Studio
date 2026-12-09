@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent } from "react";
 import type { LayoutNode } from "../model/LayoutTypes";
 import type { Rect } from "../renderer/LayoutMath";
 import { BuildNativeWidgetIdentityMap } from "../renderer/NativeWidgetIdentity";
+import { NATIVE_ENDPOINT, type NativeConnection, type NativeCaptureToken } from "./NativeConnection";
 
-const NATIVE_ENDPOINT = "http://127.0.0.1:48762";
 const CAPTURE_DELAY_MS = 550;
 
 type NativeRect = {
@@ -24,6 +24,7 @@ type GeometryState = {
 	message: string;
 	rows: NativeRect[];
 	sourceKey: string;
+	epoch?: number;
 };
 type DragMode = "move" | "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 type DragState = {
@@ -69,6 +70,7 @@ function IsManagedContainer(node: LayoutNode | null): boolean {
 }
 
 type NativeResponse = {
+	sessionId?: string;
 	status?: string;
 	nativeOnly?: boolean;
 	lastError?: string | null;
@@ -114,8 +116,8 @@ export function ResolveNodeAtPath(roots: readonly LayoutNode[], path: string): L
 	return node;
 }
 
-async function ReadGeometry(sequence: number, sourceHash: string): Promise<NativeRect[]> {
-	const response = await fetch(`${NATIVE_ENDPOINT}/geometry/${sequence}`, { cache: "no-store" });
+async function ReadGeometry(sequence: number, sourceHash: string, signal: AbortSignal): Promise<NativeRect[]> {
+	const response = await fetch(`${NATIVE_ENDPOINT}/geometry/${sequence}`, { cache: "no-store", signal });
 	if (!response.ok) throw new Error(`Unified native geometry unavailable (HTTP ${response.status}).`);
 	const data = await response.json() as { sequence?: number; sha256?: string; nodes?: NativeRect[] };
 	if (data.sequence !== sequence || data.sha256 !== sourceHash || !Array.isArray(data.nodes) || !data.nodes.length)
@@ -126,7 +128,8 @@ async function ReadGeometry(sequence: number, sourceHash: string): Promise<Nativ
 	return data.nodes;
 }
 
-export function NativeEnfusionViewport({ source, width, height, roots, selected, onSelect, onGeometryChange, resourceNamespaces }: {
+export function NativeEnfusionViewport({ connection, source, width, height, roots, selected, onSelect, onGeometryChange, resourceNamespaces }: {
+	connection: NativeConnection;
 	source: string;
 	width: number;
 	height: number;
@@ -136,6 +139,7 @@ export function NativeEnfusionViewport({ source, width, height, roots, selected,
 	onGeometryChange: (node: LayoutNode, parent: Rect, rect: Rect) => void;
 	resourceNamespaces: readonly string[];
 }) {
+	const connectionStatus = useSyncExternalStore(connection.subscribe, connection.getSnapshot);
 	const [revision, setRevision] = useState(0);
 	const [drag, setDrag] = useState<DragState | null>(null);
 	const dragRef = useRef<DragState | null>(null);
@@ -143,6 +147,8 @@ export function NativeEnfusionViewport({ source, width, height, roots, selected,
 	const [preview, setPreview] = useState<PreviewState>({ phase: "pending", message: "Native preview initialization pending", frameUrl: null });
 	const [geometry, setGeometry] = useState<GeometryState>({ phase: "pending", message: "Native hit geometry pending", rows: [], sourceKey: "" });
 	const latestRequestRef = useRef("");
+	const captureRef = useRef<{ token: NativeCaptureToken; controller: AbortController } | null>(null);
+	const captureControllersRef = useRef(new Set<AbortController>());
 	const queueRef = useRef<Promise<void>>(Promise.resolve());
 	const imageUrlRef = useRef<string | null>(null);
 	const pendingRevokeRef = useRef<string[]>([]);
@@ -154,6 +160,8 @@ export function NativeEnfusionViewport({ source, width, height, roots, selected,
 		mountedRef.current = true;
 		return () => {
 			mountedRef.current = false;
+			captureControllersRef.current.forEach(controller => controller.abort());
+			captureControllersRef.current.clear();
 			if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
 			pendingRevokeRef.current.forEach(url => URL.revokeObjectURL(url));
 			pendingRevokeRef.current = [];
@@ -161,6 +169,10 @@ export function NativeEnfusionViewport({ source, width, height, roots, selected,
 	}, []);
 
 	useEffect(() => {
+		let cancelled = false;
+		let capture: NativeCaptureToken | null = null;
+		const controller = new AbortController();
+		const signal = controller.signal;
 		const requestId = JSON.stringify([source, width, height, resourcesKey, revision]);
 		latestRequestRef.current = requestId;
 		dragRef.current = null;
@@ -171,33 +183,44 @@ export function NativeEnfusionViewport({ source, width, height, roots, selected,
 		setGeometry(previous => ({ ...previous, phase: "pending", message: "Native geometry updating…", sourceKey: "" }));
 		const timer = window.setTimeout(() => {
 			queueRef.current = queueRef.current.catch(() => undefined).then(async () => {
-				const isCurrent = () => mountedRef.current && latestRequestRef.current === requestId;
+				const isCurrent = () => !cancelled && mountedRef.current && latestRequestRef.current === requestId && (!capture || connection.isCurrent(capture));
 				if (!isCurrent()) return;
 				if (!source.trim()) {
 					setPreview(previous => ({ ...previous, phase: "error", message: "The layout source is empty. Open or create a valid DayZ layout." }));
 					return;
 				}
+				await connection.check();
+				if (!isCurrent()) return;
+				capture = connection.beginCapture();
+				if (!capture) {
+					setPreview(previous => ({ ...previous, phase: "error", message: connection.getSnapshot().message }));
+					return;
+				}
+				captureRef.current = { token: capture, controller };
+				captureControllersRef.current.add(controller);
 				setPreview(previous => ({ ...previous, phase: "rendering", message: "Rendering through the native Enfusion host…" }));
 				let renderedFrame: NativeResponse["frame"] | undefined;
 				try {
 					const syncResponse = await fetch(`${NATIVE_ENDPOINT}/resources/sync`, {
 						method: "POST", headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({ namespaces: JSON.parse(resourcesKey) }), cache: "no-store"
+						body: JSON.stringify({ namespaces: JSON.parse(resourcesKey) }), cache: "no-store", signal
 					});
 					const syncResult = await syncResponse.json() as { error?: string };
 					if (!syncResponse.ok) throw new Error(`Native resource preparation: ${syncResult.error || `HTTP ${syncResponse.status}`}`);
 					if (!isCurrent()) return;
 					const response = await fetch(`${NATIVE_ENDPOINT}/render`, {
 						method: "POST", headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({ source, width, height }), cache: "no-store"
+						body: JSON.stringify({ source, width, height }), cache: "no-store", signal
 					});
 					const data = await response.json() as NativeResponse;
+					if (!isCurrent()) return;
 					if (!response.ok || data.nativeOnly !== true || data.status !== "ready" || !data.frame)
 						throw new Error(data.error || data.lastError || `Native service returned HTTP ${response.status}.`);
+					if (data.sessionId !== capture.sessionId) throw new Error("Native renderer session changed. Retry native capture.");
 					if (data.frame.width !== width || data.frame.height !== height ||
 						!Number.isSafeInteger(data.frame.sequence) || !/^\/frame\/[0-9]+\.bmp$/.test(data.frame.url || ""))
 						throw new Error("Native service reported invalid frame metadata.");
-					const frameResponse = await fetch(`${NATIVE_ENDPOINT}${data.frame.url}`, { cache: "no-store" });
+					const frameResponse = await fetch(`${NATIVE_ENDPOINT}${data.frame.url}`, { cache: "no-store", signal });
 					if (!frameResponse.ok) throw new Error(`Native frame unavailable (HTTP ${frameResponse.status}).`);
 					const bmp = await frameResponse.blob();
 					if (bmp.size < 54) throw new Error("Native frame is truncated.");
@@ -214,6 +237,9 @@ export function NativeEnfusionViewport({ source, width, height, roots, selected,
 				} catch (error) {
 					if (!isCurrent()) return;
 					const details = error instanceof Error ? error.message : String(error);
+					connection.failCapture(capture, details);
+					await connection.check();
+					if (!isCurrent()) return;
 					setPreview(previous => ({ ...previous, phase: "error", message: error instanceof TypeError && /fetch/i.test(details)
 						? "Native renderer service is unavailable. Start the service and retry." : details }));
 					return;
@@ -222,17 +248,49 @@ export function NativeEnfusionViewport({ source, width, height, roots, selected,
 				setGeometry({ phase: "measuring", message: "Measuring native widget hit rectangles…", rows: [], sourceKey: "" });
 				try {
 					if (!renderedFrame?.sequence || !renderedFrame.sha256) throw new Error("Native service did not bind geometry to the frame source hash.");
-					const rows = await ReadGeometry(renderedFrame.sequence, renderedFrame.sha256);
-					if (isCurrent()) setGeometry({ phase: "ready", message: `${rows.length} native hit rectangles`, rows, sourceKey });
+					const rows = await ReadGeometry(renderedFrame.sequence, renderedFrame.sha256, signal);
+					// Geometry endpoints lack a session ID. Recheck the service after both
+					// downloads so sequence numbers reused by a restarted service cannot pass.
+					await connection.checkFresh();
+					if (!isCurrent()) return;
+					if (!connection.completeCapture(capture, renderedFrame.sequence)) throw new Error("Native frame is no longer current. Retry native capture.");
+					setGeometry({ phase: "ready", message: `${rows.length} native hit rectangles`, rows, sourceKey, epoch: capture.epoch });
 				} catch (error) {
-					if (isCurrent()) setGeometry({ phase: "unavailable", message: `Native hit testing unavailable: ${error instanceof Error ? error.message : String(error)}. Check the unified native host and its matching geometry output.`, rows: [], sourceKey: "" });
+					if (isCurrent()) {
+						const message = `Native hit testing unavailable: ${error instanceof Error ? error.message : String(error)}. Check the unified native host and its matching geometry output.`;
+						connection.failCapture(capture, message);
+						setGeometry({ phase: "unavailable", message, rows: [], sourceKey: "" });
+						setPreview(previous => ({ ...previous, phase: "error", message }));
+					}
 				}
+			}).finally(() => {
+				captureControllersRef.current.delete(controller);
+				if (capture) connection.cancelCapture(capture);
 			});
 		}, CAPTURE_DELAY_MS);
-		return () => window.clearTimeout(timer);
-	}, [source, width, height, revision, sourceKey, resourcesKey]);
+		return () => {
+			cancelled = true;
+			window.clearTimeout(timer);
+			// Let an obsolete POST finish before the queued capture starts: aborting
+			// HTTP does not cancel native work and would make the next POST race it.
+			if (!mountedRef.current) controller.abort();
+			if (!mountedRef.current && capture) connection.cancelCapture(capture);
+			if (captureRef.current?.controller === controller) captureRef.current = null;
+		};
+	}, [connection, source, width, height, revision, sourceKey, resourcesKey]);
 
-	const canSelect = preview.phase === "ready" && geometry.phase === "ready" && geometry.sourceKey === sourceKey;
+	useEffect(() => {
+		if (connectionStatus.phase === "disconnected" || (geometry.epoch !== undefined && geometry.epoch !== connectionStatus.epoch) || (captureRef.current && captureRef.current.token.epoch !== connectionStatus.epoch)) {
+			captureRef.current?.controller.abort();
+			captureRef.current = null;
+			dragRef.current = null;
+			setDrag(null);
+			setGeometry(previous => ({ ...previous, phase: "unavailable", sourceKey: "", epoch: undefined }));
+			setPreview(previous => ({ ...previous, phase: "error", message: `${connectionStatus.message} Retry native capture when ready.` }));
+		}
+	}, [connectionStatus.epoch, connectionStatus.phase, connectionStatus.message, geometry.epoch]);
+
+	const canSelect = connectionStatus.phase === "connected" && geometry.epoch === connectionStatus.epoch && preview.phase === "ready" && geometry.phase === "ready" && geometry.sourceKey === sourceKey;
 	const identity = canSelect ? BuildNativeWidgetIdentityMap(roots, geometry.rows) : null;
 	const selectedPath = identity && selected ? identity.bySourceNode.get(selected) : undefined;
 	const selectedRectangle = selectedPath ? geometry.rows.find(row => row.path === selectedPath) ?? null : null;

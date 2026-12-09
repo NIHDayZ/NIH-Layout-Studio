@@ -1406,3 +1406,19 @@ input[type="checkbox"] { accent-color: var(--nih-accent); }
 .native-compatibility-dialog-actions .native-compatibility-continue:hover {
 	background: #344b63;
 }
+.nih-titlebar-mode[data-native-status] { display: block; min-width: 160px; }
+.nih-titlebar-mode[data-native-status="disconnected"],
+.nih-titlebar-mode[data-native-status="error"] { color: #ffb8a8; }
+.nih-titlebar-mode[data-native-status="initializing"],
+.nih-titlebar-mode[data-native-status="rendering"] { color: #f7d58c; }
+.nih-titlebar-mode[data-native-status="connected"] { color: #a5dfb8; }
+.native-connection-detail {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}

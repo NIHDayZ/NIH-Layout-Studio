@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node scripts/run-regression.mjs",
+    "test:native-connection": "node --test tests/native-connection-status.test.mjs",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",

@@ -1,7 +1,8 @@
 import { MakeCopiedWidgetNameFromNames } from "./model/WidgetCopyName";
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent, type SyntheticEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type WheelEvent, type SyntheticEvent } from "react";
 import type { CanvasDebugOptions } from "./components/Canvas";
 import { NativeEnfusionViewport } from "./components/NativeEnfusionViewport";
+import { NativeConnection } from "./components/NativeConnection";
 import { GetNativeResourceNamespaces } from "./project/NativeResourceNamespaces";
 import { ProjectPanel } from "./components/ProjectPanel";
 import { PropertyInspector, type FontResourceOption, type ImageSetResourceOption, type StyleResourceOption } from "./components/PropertyInspector";
@@ -760,6 +761,12 @@ function BuildWorkspaceImageSetOptions(workspace: ProjectWorkspaceModel | null, 
 }
 
 export default function App() {
+	const [nativeConnection] = useState(() => new NativeConnection());
+	const nativeStatus = useSyncExternalStore(nativeConnection.subscribe, nativeConnection.getSnapshot);
+	useEffect(() => {
+		nativeConnection.start();
+		return () => nativeConnection.stop();
+	}, [nativeConnection]);
 	useEffect(() => {
 		function OnOutsidePointerDown(event: globalThis.PointerEvent) {
 			const target = event.target;
@@ -2120,7 +2127,7 @@ export default function App() {
 					{project?.name ? <><span>{project.name}</span><span className="nih-path-divider">/</span></> : null}
 					<strong>{fileName}</strong>{dirty && <span className="nih-unsaved-dot" title="Unsaved changes">●</span>}
 				</div>
-				<div className="nih-titlebar-mode" title="Native preview uses the existing Enfusion rendering service">Enfusion native</div>
+				<div className="nih-titlebar-mode" data-native-status={nativeStatus.phase} role="status" aria-live="polite" aria-atomic="true" title={nativeStatus.message}>Native · {nativeStatus.phase.charAt(0).toUpperCase() + nativeStatus.phase.slice(1)}<span className="native-connection-detail">{nativeStatus.message}</span></div>
 			</header>
 			<header className="toolbar" aria-label="Editor actions">
 				<span className="workspace-mode" title={partialProjectMode ? "Partial root import: only individually recovered source files can be saved; project-wide writes are disabled." : undefined}>{partialProjectMode ? "PROJECT PARTIAL" : project ? (localSourceMode ? "PROJECT SOURCE" : "PROJECT UPLOAD") : (localSourceMode ? "LOCAL SOURCE" : "STANDALONE")}</span>
@@ -2325,7 +2332,7 @@ export default function App() {
 					<div ref={previewRef} className="preview-viewport" style={{ display: editorMode === "design" ? undefined : "none", minHeight: 0 }} onWheel={HandlePreviewWheel}>
 						<div className="canvas-stage" style={{ width: resolution.width * zoom, height: resolution.height * zoom }}>
 							<div className="scaled-canvas" style={{ width: resolution.width, height: resolution.height, transform: `scale(${zoom})` }}>
-								<NativeEnfusionViewport source={source} width={resolution.width} height={resolution.height} roots={document.roots} selected={selected} onSelect={SelectNode} resourceNamespaces={nativeResourceNamespaces} onGeometryChange={ChangeGeometry} />
+								<NativeEnfusionViewport connection={nativeConnection} source={source} width={resolution.width} height={resolution.height} roots={document.roots} selected={selected} onSelect={SelectNode} resourceNamespaces={nativeResourceNamespaces} onGeometryChange={ChangeGeometry} />
 							</div>
 						</div>
 					</div>
