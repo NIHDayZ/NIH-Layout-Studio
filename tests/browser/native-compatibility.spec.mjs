@@ -11,6 +11,7 @@ async function OpenFixture(page, name) {
 	const source=await readFile(path,"utf8");
 	await page.goto("/");
 	await page.locator('input[accept=".layout,text/plain"]').setInputFiles(path);
+	await page.getByRole("tab",{name:"CODE"}).click();
 	await expect(page.locator(".source-pane textarea")).toHaveValue(source);
 	return source;
 }
@@ -117,7 +118,7 @@ test("format normalization and native compatibility warnings remain independent 
 });
 
 
-test("unresolved large-nominal fonts render legible sized CSS in a short widget without modifying authored source",async ({page})=>{
+test("unresolved font source remains intact with native-only preview and no legacy Canvas fallback",async ({page})=>{
 	const layout=[
 		"FrameWidgetClass Root {",
 		" position 0 0",
@@ -144,11 +145,13 @@ test("unresolved large-nominal fonts render legible sized CSS in a short widget 
 		mimeType:"text/plain",
 		buffer:Buffer.from(layout,"utf8")
 	});
+	await page.getByRole("tab",{name:"CODE"}).click();
 	await expect(page.locator(".source-pane textarea")).toHaveValue(layout);
-	const text=page.locator(".canvas .widget-text").filter({hasText:"FONTTEST"}).first();
-	await expect(text).toBeVisible();
-	const computedSize=await text.evaluate((element)=>parseFloat(getComputedStyle(element).fontSize));
-	expect(computedSize).toBeGreaterThanOrEqual(9);
-	expect(computedSize).toBeLessThanOrEqual(12);
+	await page.getByRole("tab",{name:"DESIGN"}).click();
+	const viewport=page.locator('[data-nih-native-viewport="true"]');
+	await expect(viewport).toBeVisible();
+	await expect(page.locator(".canvas .widget-text")).toHaveCount(0);
+	await expect.poll(async()=>viewport.locator('img[alt="DayZ Enfusion native-rendered layout preview"], [role="alert"]').count(),{timeout:15000}).toBeGreaterThan(0);
+	await page.getByRole("tab",{name:"CODE"}).click();
 	await expect(page.locator(".source-pane textarea")).toHaveValue(layout);
 });

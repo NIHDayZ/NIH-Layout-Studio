@@ -1,0 +1,656 @@
+/* NIH Layout Studio — Figma tactical chrome phase 1
+   Scope: host application UI only. Never recolor native BMP/Canvas pixels. */
+:root {
+  --nih-bg: #101417;
+  --nih-panel: #191f23;
+  --nih-secondary: #222a2f;
+  --nih-elevated: #2a343a;
+  --nih-border: #354148;
+  --nih-text: #e2e8ea;
+  --nih-subtext: #95a5ae;
+  --nih-muted: #687a84;
+  --nih-accent: #4c9c98;
+  --nih-accent-hover: #66b5af;
+  --nih-selected: #233e40;
+  --nih-good: #83ab8b;
+  --nih-warning: #c2a36b;
+  --nih-error: #c77f7b;
+  color-scheme: dark;
+}
+html, body, #root { background: var(--nih-bg); color: var(--nih-text); }
+.app { background: var(--nih-bg); color: var(--nih-text); }
+/* Keep all native-rendered widget surfaces, images, and selection geometry untouched. */
+.toolbar,
+.preview-header,
+.panel-title,
+.source-title,
+.source-pane,
+.render-status,
+.render-status summary {
+  background: var(--nih-panel) !important;
+  border-color: var(--nih-border) !important;
+}
+.toolbar { min-height: 44px; border-bottom: 1px solid var(--nih-border) !important; gap: 7px; }
+.brand { min-width: 0; flex-shrink: 0; color: var(--nih-text); }
+.brand strong { color: var(--nih-accent-hover); }
+.brand span, .preview-hint, .source-title span:last-child { color: var(--nih-muted); }
+.toolbar-divider { background: var(--nih-border); }
+.local-processing-indicator {
+  background: #1c302b !important;
+  border-color: #35564c !important;
+  color: #b1d5bd !important;
+  border-radius: 4px;
+}
+.workspace { background: var(--nih-bg); }
+.panel, .tree-panel, .properties-panel, .left-column, .left-panel,
+.project-tree, .hierarchy-scroll { background-color: var(--nih-panel) !important; }
+.properties-panel { border-left: 1px solid var(--nih-border) !important; }
+.left-column, .left-divider, .panel-title, .preview-header,
+.property-group, .render-status { border-color: var(--nih-border) !important; }
+.panel-title, .preview-header, .split-title {
+  color: var(--nih-subtext) !important;
+  letter-spacing: .35px;
+}
+/* Selectable chrome uses muted teal; do not target widget-preview elements. */
+.tree-row, .project-row { color: var(--nih-text); }
+.tree-row:hover, .project-row:hover { background: var(--nih-secondary) !important; }
+.tree-row.selected, .project-row.selected {
+  background: var(--nih-selected) !important;
+  color: var(--nih-text) !important;
+  box-shadow: inset 2px 0 0 var(--nih-accent) !important;
+}
+.tree-type, .project-icon, .split-title span:last-child { color: var(--nih-muted) !important; }
+.tree-children, .project-children { border-color: var(--nih-border) !important; }
+.project-root-row, .project-root-icon { color: var(--nih-subtext); }
+/* Application chrome controls only; preview pixels and authored layout styles are excluded. */
+.toolbar button, .toolbar select,
+.preview-header button, .preview-header select,
+.properties-panel button, .properties-panel select,
+.left-column button, .left-column select,
+.source-pane button, .source-pane select {
+  background: var(--nih-secondary);
+  color: var(--nih-text);
+  border: 1px solid var(--nih-border);
+  border-radius: 4px;
+}
+.toolbar button:hover, .preview-header button:hover,
+.properties-panel button:hover, .left-column button:hover,
+.source-pane button:hover {
+  background: var(--nih-elevated);
+  border-color: var(--nih-accent);
+}
+.toolbar button:focus-visible, .preview-header button:focus-visible,
+.properties-panel button:focus-visible, .left-column button:focus-visible,
+.source-pane button:focus-visible, .tree-row:focus-visible, .project-row:focus-visible {
+  outline: 2px solid var(--nih-accent-hover);
+  outline-offset: -2px;
+}
+/* Align technical field presentation with the Figma inspector. */
+.inspector-heading { border-color: var(--nih-border) !important; }
+.inspector-heading span, .property-row label, .empty-panel,
+.status-property, .render-status-body { color: var(--nih-subtext) !important; }
+.property-group-title { background: var(--nih-secondary) !important; color: var(--nih-text) !important; }
+.property-row { border-color: var(--nih-border) !important; }
+.property-row input, .property-row select,
+.properties-panel input:not([type='checkbox']), .properties-panel textarea {
+  background: var(--nih-bg);
+  color: var(--nih-text);
+  border: 1px solid var(--nih-border);
+  border-radius: 4px;
+}
+.properties-panel input:focus-visible, .properties-panel textarea:focus-visible {
+  outline: 1px solid var(--nih-accent-hover);
+  border-color: var(--nih-accent-hover);
+}
+.source-pane textarea { background: var(--nih-bg) !important; color: var(--nih-text) !important; }
+.status-good { color: var(--nih-good) !important; }
+.status-warn { color: var(--nih-warning) !important; }
+.status-bad { color: var(--nih-error) !important; }
+/* Distinguish the IDE canvas surroundings without changing native image pixels. */
+.center-column { background: var(--nih-bg) !important; }
+.preview-viewport {
+  background-color: #111719 !important;
+  background-image: linear-gradient(#20282b 1px, transparent 1px),
+    linear-gradient(90deg, #20282b 1px, transparent 1px) !important;
+  background-size: 20px 20px;
+}
+.vertical-resizer, .horizontal-resizer { background: var(--nih-border) !important; }
+.vertical-resizer:hover, .horizontal-resizer:hover,
+.resizing-panels .vertical-resizer, .resizing-panels .horizontal-resizer { background: var(--nih-accent) !important; }
+/* Inspector text should remain usable when the viewport narrows. */
+.properties-panel, .left-column, .center-column { min-width: 0; }
+@media (max-width: 1350px) {
+  .toolbar { gap: 5px; }
+  .toolbar button { padding-left: 6px; padding-right: 6px; }
+}
+
+/* NIH Layout Studio v0.9.8b — Figma tactical shell, first integration.
+   Applies only to existing Studio chrome. It must NOT style the Enfusion frame,
+   widget overlays, authored .layout content, or the native resource renderer. */
+:root {
+	--nih-shell-height: 44px;
+	--nih-header-height: 40px;
+	--nih-input-height: 28px;
+	--nih-row-height: 40px;
+}
+/* Editor shell: deliberate height and layout boundaries, without forcing a
+   fixed splitter width (the application's existing drag-resize remains in charge). */
+.app {
+	background: var(--nih-bg, #101417);
+	min-height: 0;
+	overflow: hidden;
+}
+.toolbar {
+	flex: 0 0 var(--nih-shell-height);
+	height: var(--nih-shell-height);
+	min-height: var(--nih-shell-height);
+	padding-inline: 12px;
+	column-gap: 7px;
+	border-bottom: 1px solid var(--nih-border, #354148) !important;
+	background: var(--nih-panel, #191f23) !important;
+}
+.toolbar .brand {
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 0;
+	white-space: nowrap;
+	margin-right: 12px;
+}
+.toolbar .brand strong { color: var(--nih-text, #e2e8ea); }
+.toolbar .brand span { color: var(--nih-muted, #687a84); font-size: 10px; }
+.toolbar-menu > summary,
+.toolbar-action,
+.toolbar > button {
+	min-height: 30px;
+	padding: 5px 9px;
+	border: 1px solid transparent !important;
+	border-radius: 4px;
+	background: transparent !important;
+	color: var(--nih-subtext, #95a5ae);
+	font-size: 11px;
+	white-space: nowrap;
+}
+.toolbar-menu > summary:hover,
+.toolbar-action:hover,
+.toolbar > button:hover:not(:disabled),
+.toolbar-menu[open] > summary {
+	border-color: var(--nih-border, #354148) !important;
+	background: var(--nih-secondary, #222a2f) !important;
+	color: var(--nih-text, #e2e8ea);
+}
+.toolbar-menu-popover,
+.widget-palette {
+	background: var(--nih-panel, #191f23) !important;
+	border: 1px solid var(--nih-border, #354148) !important;
+	border-radius: 4px;
+	box-shadow: 0 16px 40px rgb(0 0 0 / 45%);
+}
+.toolbar-menu-popover button:hover:not(:disabled) { background: var(--nih-selected, #233e40) !important; }
+.toolbar-menu-label,
+.menu-shortcut { color: var(--nih-muted, #687a84); }
+.toolbar-divider { height: 18px; margin-inline: 4px; }
+/* Three working areas stay height-constrained and independently scrollable. */
+.workspace { background: var(--nih-bg, #101417); min-height: 0; overflow: hidden; }
+.left-column,
+.center-column,
+.properties-panel { min-height: 0; min-width: 0; }
+.left-column { border-right: 1px solid var(--nih-border, #354148) !important; }
+.properties-panel { border-left: 1px solid var(--nih-border, #354148) !important; }
+.panel-title,
+.split-title,
+.preview-header {
+	min-height: var(--nih-header-height);
+	border-bottom: 1px solid var(--nih-border, #354148) !important;
+	background: var(--nih-panel, #191f23) !important;
+	color: var(--nih-subtext, #95a5ae) !important;
+	font-size: 11px;
+	letter-spacing: .1px;
+}
+.panel-title,
+.split-title { align-items: center; }
+.preview-header { gap: 12px; padding-inline: 12px; }
+.preview-controls { gap: 6px; flex-wrap: nowrap; }
+.preview-header button,
+.preview-header select { min-height: 28px; }
+.zoom-value { min-width: 48px; font-size: 11px; font-variant-numeric: tabular-nums; }
+/* Tree/hierarchy: Figma's flat, name-first rows instead of individually
+   boxed buttons. Tree depth, order, and hit targets still come from React. */
+.hierarchy-scroll {
+	min-height: 0;
+	min-width: 0;
+	background: var(--nih-panel, #191f23) !important;
+}
+.tree-row {
+	box-shadow: none;
+	border: 0 !important;
+	border-radius: 0 !important;
+	background: transparent;
+	min-height: var(--nih-row-height);
+	color: var(--nih-text, #e2e8ea);
+	width: 100%;
+}
+.tree-row-main {
+	padding: 4px 8px !important;
+	min-height: var(--nih-row-height);
+	min-width: 0;
+	border: 0 !important;
+	border-radius: 0 !important;
+	background: transparent !important;
+	text-align: left;
+}
+.tree-row:hover:not(.selected) { background: var(--nih-secondary, #222a2f) !important; }
+.tree-row.selected {
+	background: var(--nih-selected, #233e40) !important;
+	box-shadow: inset 3px 0 0 var(--nih-accent, #4c9c98) !important;
+}
+.tree-row.selected .tree-row-main { background: transparent !important; }
+.tree-row.multi-selected {
+	background: #273f41 !important;
+	box-shadow: inset 3px 0 0 var(--nih-accent-hover, #66b5af) !important;
+}
+/* Leave drag/reparent cues more prominent than ordinary selection. */
+.tree-row.drag-over,
+.tree-row.drop-inside { background: #294f4b !important; box-shadow: inset 0 0 0 1px var(--nih-accent-hover, #66b5af) !important; }
+.tree-row.drop-before { box-shadow: inset 0 2px 0 var(--nih-accent-hover, #66b5af) !important; }
+.tree-row.drop-after { box-shadow: inset 0 -2px 0 var(--nih-accent-hover, #66b5af) !important; }
+.tree-name { color: var(--nih-text, #e2e8ea); font-size: 11px; font-weight: 500; }
+.tree-type { color: var(--nih-muted, #687a84) !important; font-size: 9px; }
+.tree-children { border-color: #28363b !important; }
+/* Existing Figma-inspired inspector framing; no assumptions about the meaning
+   of widget classes, GUIDs, colorable styles or raw Enfusion properties. */
+.properties-panel .inspector-heading {
+	padding: 12px;
+	background: var(--nih-panel, #191f23);
+	border-bottom: 1px solid var(--nih-border, #354148) !important;
+}
+.properties-panel .property-group-title {
+	padding: 9px 12px;
+	background: var(--nih-secondary, #222a2f) !important;
+	font-size: 10px;
+	font-weight: 650;
+	letter-spacing: .3px;
+}
+.properties-panel .property-row { padding: 6px 12px; gap: 7px; }
+.properties-panel .property-row label { color: var(--nih-subtext, #95a5ae) !important; }
+.properties-panel .property-input,
+.properties-panel .widget-name-input,
+.properties-panel .property-select {
+	min-height: var(--nih-input-height);
+	background: var(--nih-bg, #101417) !important;
+	border: 1px solid var(--nih-border, #354148) !important;
+	border-radius: 4px;
+}
+.properties-panel .property-input:focus,
+.properties-panel .widget-name-input:focus,
+.properties-panel .property-select:focus { border-color: var(--nih-accent-hover, #66b5af) !important; }
+/* Code is its own full-height mode; refine chrome, not source contents. */
+.source-pane { border-color: var(--nih-border, #354148) !important; background: var(--nih-bg, #101417) !important; }
+.source-tabs { min-height: 32px; background: var(--nih-panel, #191f23); }
+.source-tab-buttons button { color: var(--nih-muted, #687a84); letter-spacing: .3px; }
+.source-tab-buttons button.active {
+	color: var(--nih-accent-hover, #66b5af);
+	box-shadow: inset 0 -2px var(--nih-accent, #4c9c98);
+}
+.problems-toolbar { background: var(--nih-panel, #191f23) !important; border-color: var(--nih-border, #354148) !important; }
+/* Compact: protect the canvas. Never hide native editing functions. */
+@media (max-width: 1350px) {
+	.toolbar { padding-inline: 7px; column-gap: 3px; }
+	.toolbar .brand { margin-right: 4px; }
+	.toolbar-menu > summary, .toolbar-action, .toolbar > button { padding-inline: 5px; }
+	.preview-header { padding-inline: 6px; }
+	.properties-panel .property-row { padding-inline: 7px; }
+}
+@media (max-height: 760px) {
+	:root { --nih-row-height: 36px; --nih-header-height: 34px; }
+	.toolbar { padding-block: 0; }
+}
+
+/* NIH Layout Studio 0.9.8c / Figma 1920x1080 editor shell
+ * Editor chrome only. Deliberately does not target native canvas, BMP, P3D,
+ * widget compositing, layout geometry or source serialization. */
+.nih-titlebar {
+	min-height: 42px; flex: 0 0 42px; padding: 0 14px;
+	display: flex; align-items: center; gap: 20px;
+	background: var(--nih-panel, #191f23);
+	border-bottom: 1px solid var(--nih-border, #354148);
+	color: var(--nih-text, #e2e8ea);
+}
+.nih-titlebar-brand { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 11px; font-size: 13px; letter-spacing: .1px; }
+.nih-brand-mark { display: grid; place-items: center; width: 30px; height: 26px; background: #254447; color: #81bdb9; font-size: 12px; font-weight: 800; }
+.nih-app-version { color: var(--nih-muted, #687a84); font-size: 10px; }
+.nih-titlebar-document { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--nih-muted, #687a84); }
+.nih-titlebar-document strong { color: var(--nih-subtext, #95a5ae); font-weight: 600; }
+.nih-path-divider { padding: 0 9px; color: #536468; }
+.nih-unsaved-dot { color: var(--nih-warning, #c2a36b); margin-left: 7px; font-size: 11px; }
+.nih-titlebar-mode { flex: 0 0 auto; color: var(--nih-accent-hover, #66b5af); font-size: 11px; }
+.nih-titlebar-mode::before { content: '●'; font-size: 9px; margin-right: 7px; }
+.app > .toolbar { flex: 0 0 40px; height: 40px; min-height: 40px; padding: 0 12px; overflow: visible; }
+.app > .toolbar > .workspace-mode:first-child { margin-left: 0; }
+.nih-document-strip { min-width: 0; min-height: 0; display: flex; align-items: stretch; background: var(--nih-panel, #191f23); border-bottom: 1px solid var(--nih-border, #354148); }
+.nih-document-tab { display: flex; align-items: center; min-width: 0; max-width: 310px; gap: 9px; padding: 0 16px; border-right: 1px solid var(--nih-border, #354148); border-bottom: 2px solid var(--nih-accent, #4c9c98); color: var(--nih-text, #e2e8ea); background: var(--nih-secondary, #222a2f); font-size: 11px; }
+.nih-file-indicator { height: 11px; width: 8px; flex: 0 0 8px; border: 1px solid var(--nih-muted, #687a84); border-radius: 1px; }
+.nih-document-filename { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.center-column .preview-header { min-height: 34px; }
+.center-column .preview-header [role="tablist"] { gap: 5px !important; }
+.center-column .preview-header [role="tab"] { border: 1px solid transparent; border-radius: 3px; background: transparent !important; color: var(--nih-subtext, #95a5ae); padding: 4px 12px; }
+.center-column .preview-header [role="tab"][aria-selected="true"] { background: #244143 !important; border-color: #315f5e; color: #a6d6d1; }
+.nih-statusbar { flex: 0 0 26px; min-height: 26px; display: flex; align-items: center; gap: 17px; padding: 0 12px; background: var(--nih-panel, #191f23); border-top: 1px solid var(--nih-border, #354148); color: var(--nih-subtext, #95a5ae); font-size: 10px; white-space: nowrap; overflow: hidden; }
+.nih-statusbar-mode { color: var(--nih-accent-hover, #66b5af); }
+.nih-statusbar-mode::before { content: '●'; font-size: 8px; margin-right: 6px; }
+.nih-statusbar-spacer { flex: 1 1 auto; }
+.nih-status-warning { color: var(--nih-warning, #c2a36b); }
+.nih-statusbar-validation { color: var(--nih-good, #83ab8b); }
+.properties-panel .nih-inspector-friendly-name { font-size: 17px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; color: var(--nih-text, #e2e8ea); }
+.properties-panel .nih-inspector-meta { font-size: 10px; color: var(--nih-subtext, #95a5ae); }
+.properties-panel .nih-inspector-identity { margin-top: 4px; }
+.properties-panel .nih-inspector-identity > summary { cursor: pointer; color: var(--nih-muted, #687a84); font-size: 10px; user-select: none; padding: 3px 0; }
+.properties-panel .nih-inspector-identity > summary:hover { color: var(--nih-accent-hover, #66b5af); }
+.properties-panel .nih-inspector-identity .widget-name-input { width: 100%; margin-top: 4px; font-size: 11px; font-weight: 400; }
+@media (max-width: 1350px) {
+	.nih-titlebar { padding-inline: 8px; gap: 12px; }
+	.nih-titlebar-brand { gap: 7px; }
+	.nih-titlebar-document { font-size: 10px; }
+	.nih-statusbar { gap: 10px; padding-inline: 8px; font-size: 9px; }
+}
+@media (max-width: 1000px) {
+	.nih-app-version, .nih-titlebar-mode { display: none; }
+}
+
+/* NIH Tactical Shell Phase 2c / v0.9.8d
+   Presentation-only layer. No rules target native canvas/widget pixels. */
+
+/* Keep the primary toolbar compact and readable at desktop + compact widths. */
+.app > .toolbar {
+	gap: 7px;
+	background: #171d20;
+	border-bottom: 1px solid #354148;
+}
+.app > .toolbar .toolbar-menu > summary,
+.app > .toolbar .toolbar-action {
+	min-height: 29px;
+	display: inline-flex;
+	align-items: center;
+	padding: 5px 10px;
+	font-size: 11px;
+	font-weight: 600;
+	color: #b9c7cb;
+	border: 1px solid transparent;
+	border-radius: 4px;
+	background: transparent;
+}
+.app > .toolbar .toolbar-menu > summary:hover,
+.app > .toolbar .toolbar-action:hover,
+.app > .toolbar .toolbar-menu[open] > summary {
+	background: #273137;
+	border-color: #354148;
+	color: #e2e8ea;
+}
+.app > .toolbar .toolbar-menu[open] > summary {
+	box-shadow: inset 0 -2px 0 #4c9c98;
+}
+.app > .toolbar .toolbar-menu-popover {
+	background: #191f23;
+	border: 1px solid #354148;
+	box-shadow: 0 14px 32px rgba(0,0,0,.48);
+}
+.app > .toolbar .toolbar-menu-popover button:hover:not(:disabled),
+.app > .toolbar .toolbar-menu-popover label:hover {
+	background: #28373b;
+}
+/* A visible active file without suggesting unsupported multi-document behavior. */
+.nih-document-strip { min-height: 36px; }
+.nih-document-tab {
+	min-width: 156px;
+	min-height: 36px;
+	padding-inline: 14px;
+	background: #202a2e;
+	border-bottom-color: #4c9c98;
+	font-size: 12px;
+}
+.nih-document-tab .nih-document-filename { font-weight: 600; }
+
+/* Inspector group rhythm: retain the existing metadata-driven, lossless editors. */
+.properties-panel {
+	background: #191f23;
+	color: #e2e8ea;
+}
+.properties-panel .panel-title {
+	min-height: 35px;
+	padding: 11px 14px;
+	background: #171e22;
+	border-bottom: 1px solid #354148;
+	color: #b5c5cb;
+}
+.properties-panel .inspector-heading {
+	gap: 5px;
+	padding: 13px 14px 12px;
+	background: #191f23;
+	border-bottom: 1px solid #354148;
+}
+.properties-panel .nih-inspector-friendly-name {
+	font-size: 17px;
+	font-weight: 650;
+	letter-spacing: -.15px;
+	line-height: 1.35;
+}
+.properties-panel .nih-inspector-meta { color: #95a5ae; font-size: 11px; }
+.properties-panel .nih-inspector-identity > summary {
+	font-size: 10px;
+	padding-block: 5px;
+}
+.properties-panel .property-group { border-bottom: 1px solid #354148; }
+.properties-panel .property-group-title {
+	min-height: 33px;
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	padding: 8px 14px;
+	font-size: 10px;
+	font-weight: 700;
+	letter-spacing: .7px;
+	color: #bdcbd0;
+	background: #222a2f;
+	border-bottom: 1px solid #354148;
+}
+.properties-panel .property-row {
+	grid-template-columns: minmax(80px, 0.9fr) minmax(0, 1.25fr) 22px;
+	align-items: center;
+	gap: 7px;
+	padding: 6px 12px;
+	border-bottom-color: #2c363a;
+	font-size: 11px;
+}
+.properties-panel .property-row > label { color: #a8b9c0; overflow-wrap: anywhere; }
+.properties-panel .property-input,
+.properties-panel .property-select,
+.properties-panel .widget-name-input,
+.properties-panel .add-property-row input,
+.properties-panel .add-property-row select {
+	border: 1px solid #354148;
+	border-radius: 4px;
+	background: #11171b;
+	color: #e2e8ea;
+	min-height: 25px;
+}
+.properties-panel .property-input:focus,
+.properties-panel .property-select:focus,
+.properties-panel .widget-name-input:focus,
+.properties-panel .add-property-row input:focus,
+.properties-panel .add-property-row select:focus {
+	border-color: #4c9c98;
+	outline: 1px solid #4c9c98;
+	outline-offset: 0;
+}
+.properties-panel .add-property-row { padding: 9px 12px; }
+.properties-panel .property-delete { color: #889ba3; }
+.properties-panel .property-delete:hover { color: #c77f7b; }
+@media (max-width: 1350px) {
+	.app > .toolbar { gap: 3px; padding-inline: 7px; }
+	.app > .toolbar .toolbar-menu > summary,
+	.app > .toolbar .toolbar-action { padding-inline: 6px; font-size: 10px; }
+	.properties-panel .property-row { grid-template-columns: minmax(65px,.8fr) minmax(0,1.2fr) 20px; gap: 4px; padding-inline: 8px; }
+}
+
+/* NIH Layout Studio — tactical inspector Phase 3a: presentation only. */
+:root {
+	--nih-inspector-surface: #191f23;
+	--nih-inspector-secondary: #222a2f;
+	--nih-inspector-elevated: #2a343a;
+	--nih-inspector-border: #354148;
+	--nih-inspector-text: #e2e8ea;
+	--nih-inspector-muted: #95a5ae;
+	--nih-inspector-accent: #4c9c98;
+}
+.properties-panel .inspector {
+	min-width: 0;
+	color: var(--nih-inspector-text);
+}
+.properties-panel .inspector-heading {
+	padding: 14px 12px 12px;
+	gap: 5px;
+	background: var(--nih-inspector-surface);
+	border-bottom: 1px solid var(--nih-inspector-border);
+}
+.properties-panel .inspector-heading .widget-name-input {
+	min-height: 28px;
+	font-size: 15px;
+	letter-spacing: 0;
+	padding-left: 0;
+	font-family: Inter, system-ui, sans-serif;
+}
+.properties-panel .inspector-heading > span {
+	font-size: 10px;
+	color: var(--nih-inspector-muted);
+}
+.properties-panel .nih-inspector-section {
+	margin: 0;
+	border-bottom: 1px solid var(--nih-inspector-border);
+}
+.properties-panel .nih-inspector-section > .property-group-title {
+	cursor: pointer;
+	list-style: none;
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	min-height: 34px;
+	padding: 8px 12px;
+	background: var(--nih-inspector-secondary);
+	color: var(--nih-inspector-text);
+	font-size: 10px;
+	font-weight: 650;
+	letter-spacing: .35px;
+}
+.properties-panel .nih-inspector-section > .property-group-title::-webkit-details-marker { display: none; }
+.properties-panel .nih-inspector-section > .property-group-title::before {
+	content: "›";
+	font-size: 15px;
+	line-height: 10px;
+	color: var(--nih-inspector-accent);
+	transform: rotate(0);
+	transition: transform .12s ease;
+}
+.properties-panel .nih-inspector-section[open] > .property-group-title::before { transform: rotate(90deg); }
+.properties-panel .nih-inspector-section > .property-group-title:hover { background: var(--nih-inspector-elevated); }
+.properties-panel .nih-inspector-section > .property-group-title:focus-visible {
+	outline: 1px solid var(--nih-inspector-accent);
+	outline-offset: -2px;
+}
+.properties-panel .nih-group-count {
+	margin-left: auto;
+	font-size: 10px;
+	font-weight: 500;
+	color: var(--nih-inspector-muted);
+	font-variant-numeric: tabular-nums;
+}
+.properties-panel .nih-group-fields { padding: 6px 0; background: var(--nih-inspector-surface); }
+.properties-panel .nih-group-fields > .property-row {
+	grid-template-columns: minmax(68px, 94px) minmax(0, 1fr) 20px;
+	align-items: center;
+	gap: 6px;
+	padding: 5px 10px 5px 12px;
+	border-bottom: 0;
+	min-height: 32px;
+}
+.properties-panel .nih-group-fields > .property-row > label {
+	font-size: 11px;
+	line-height: 1.3;
+	color: var(--nih-inspector-muted);
+	overflow-wrap: anywhere;
+}
+.properties-panel .nih-group-fields .property-input,
+.properties-panel .nih-group-fields .property-select {
+	border: 1px solid var(--nih-inspector-border);
+	background: #11181b;
+	color: var(--nih-inspector-text);
+	min-height: 27px;
+	font-size: 11px;
+}
+.properties-panel .nih-group-fields .property-input:focus,
+.properties-panel .nih-group-fields .property-select:focus {
+	border-color: var(--nih-inspector-accent);
+	outline: 1px solid rgba(76, 156, 152, .32);
+}
+.properties-panel .nih-axis-pair {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 5px;
+	min-width: 0;
+}
+.properties-panel .nih-axis-field {
+	display: flex;
+	align-items: center;
+	gap: 3px;
+	min-width: 0;
+	padding-left: 6px;
+	border: 1px solid var(--nih-inspector-border);
+	border-radius: 3px;
+	background: #11181b;
+}
+.properties-panel .nih-axis-field > span {
+	font: 600 10px/1 "Cascadia Code", Consolas, monospace;
+	color: var(--nih-inspector-accent);
+	flex: 0 0 auto;
+}
+.properties-panel .nih-axis-field > .property-input {
+	min-width: 0;
+	width: 100%;
+	border: 0;
+	background: transparent;
+	padding: 4px 3px;
+	font-variant-numeric: tabular-nums;
+}
+.properties-panel .nih-axis-field:focus-within { border-color: var(--nih-inspector-accent); }
+.properties-panel .nih-axis-field > .property-input:focus { outline: 0; border: 0; }
+.properties-panel .property-delete { font-size: 13px; min-width: 19px; }
+@media (max-width: 1330px) {
+	.properties-panel .nih-group-fields > .property-row { grid-template-columns: minmax(55px, 78px) minmax(0, 1fr) 19px; gap: 4px; padding-left: 8px; padding-right: 7px; }
+	.properties-panel .nih-axis-pair { gap: 3px; }
+	.properties-panel .nih-axis-field { padding-left: 3px; }
+}
+
+/* NIH Layout Studio Phase 3b: inspector provenance + legibility. No native canvas styles. */
+.properties-panel .nih-inspector-friendly-name { font-size: 15px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.properties-panel .nih-inspector-meta { font-size: 11px; line-height: 1.45; color: #95a5ae; }
+.properties-panel .nih-inspector-identity summary { font-size: 11px; padding-block: 3px; }
+.properties-panel .nih-inspector-section > .property-group-title { min-height: 36px; font-size: 11px; }
+.properties-panel .nih-group-fields > .property-row { min-height: 35px; }
+.properties-panel .nih-group-fields > .property-row > label { font-size: 11.5px; }
+.properties-panel .nih-group-fields .property-input,
+.properties-panel .nih-group-fields .property-select { min-height: 29px; font-size: 12px; }
+.properties-panel .nih-axis-field > span { font-size: 11px; }
+.properties-panel .nih-axis-field { min-height: 29px; }
+.properties-panel .nih-resource-origin { font-size: 10.5px; line-height: 1.35; padding: 3px 1px 0; color: #95a5ae; overflow-wrap: anywhere; font-family: Inter, system-ui, sans-serif; }
+.properties-panel .nih-resource-origin::before { content: "•"; display: inline-block; margin-right: 6px; color: #4c9c98; }
+.properties-panel .nih-resource-origin.is-unresolved { color: #c2a36b; }
+.properties-panel .nih-resource-origin.is-unresolved::before { color: #c2a36b; }
+.properties-panel .nih-style-resource-editor { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.properties-panel .font-option-hint { font-size: 10px; line-height: 1.4; }
+.properties-panel .nih-metadata-note { margin: 5px 12px 7px; padding: 8px 9px; color: #c2a36b; background: rgba(194,163,107,.07); border-left: 2px solid #c2a36b; font: 11px/1.45 Inter, system-ui, sans-serif; }
+.properties-panel .nih-inspector-section summary:focus-visible,
+.properties-panel .nih-inspector-identity summary:focus-visible { outline: 2px solid #4c9c98; outline-offset: -2px; }
+@media (max-width: 1330px) {
+ .properties-panel .nih-group-fields > .property-row { grid-template-columns: minmax(55px,78px) minmax(0,1fr) 19px; }
+ .properties-panel .nih-group-fields .property-input,
+ .properties-panel .nih-group-fields .property-select { font-size: 11.5px; }
+ .properties-panel .nih-resource-origin { font-size: 10px; }
+}
