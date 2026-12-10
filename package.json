@@ -6,6 +6,7 @@
   "scripts": {
     "test": "node scripts/run-regression.mjs",
     "test:native-connection": "node --test tests/native-connection-status.test.mjs",
+    "test:native-bridge": "node --test tests/native-bridge-errors.test.mjs tests/native-bridge-log-rotation.test.mjs",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",

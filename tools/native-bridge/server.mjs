@@ -152,6 +152,9 @@ const server = createServer(async (req, res) => {
 			} finally { requestInProgress = false; }
 		}
 		Respond(res, 404, { error: 'Unknown route' }, origin);
-	} catch (error) { Respond(res, 500, { error: String(error.message || error) }, origin); }
+	} catch (error) {
+		console.error('[NIH Native Bridge] Request failed:', error);
+		Respond(res, 500, { error: 'Internal server error' }, origin);
+	}
 });
 server.listen(port, host, () => console.log(`[NIH Native Bridge] http://${host}:${port} profile=${profile} layout=${layoutPath}`));

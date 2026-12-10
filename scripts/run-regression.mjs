@@ -9,6 +9,7 @@ const required = [
 	'typecheck',
 	'build',
 	'test:native-connection',
+	'test:native-bridge',
 	'test:geometry-engine',
 	'test:grid-layout',
 	'test:layout-ids',
