@@ -30,7 +30,7 @@ try {
 
 	# Launch Vite as a direct Node child so cleanup targets the exact process
 	# started here, not an arbitrary npm or user-managed process.
-	$viteArgs = @($viteEntry, '--host', '127.0.0.1', '--port', '5173', '--strictPort')
+	$viteArgs = @(('"' + $viteEntry + '"'), '--host', '127.0.0.1', '--port', '5173', '--strictPort')
 	$viteProcess = Start-Process -FilePath $nodeExe -ArgumentList $viteArgs -WorkingDirectory $repoRoot -PassThru -NoNewWindow
 
 	$viteReady = $false
