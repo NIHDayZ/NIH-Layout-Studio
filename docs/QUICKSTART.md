@@ -9,7 +9,7 @@ Get a `.layout` file open and editable in a few minutes.
 | **Hosted app** | Fastest start | A modern browser. Open [layout-studio.nihdayz.com](https://layout-studio.nihdayz.com) |
 | **Run locally** | Offline use, development, or your own copy | Node.js 20.19+ and npm. See [Run locally](#run-locally) |
 
-In both modes, selected files are processed locally in your browser by the application; there is no application upload endpoint.
+The browser file workflows are local. **In the PR #49 native DESIGN workflow**, layout data is additionally passed to a localhost Node service and staged for an external native host. Static/hosted access alone does not start this host; see [Native host setup](NATIVE-HOST-SETUP.md).
 
 ## 2. Choose a loading mode
 
@@ -67,7 +67,7 @@ npm ci
 npm run dev
 ```
 
-Open the address Vite prints, usually `http://localhost:5173`.
+Open the address Vite prints, usually `http://localhost:5173`. To use the native DESIGN viewport on the PR #49 branch, first configure and start the separate local native service according to [Native host setup](NATIVE-HOST-SETUP.md). `npm run dev` does not start it.
 
 ## Next steps
 

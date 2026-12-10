@@ -21,11 +21,11 @@ Edit layouts visually, inspect widget hierarchies and properties, and work with 
 
 ## What is it?
 
-NIH Layout Studio is a visual editor, renderer, and resource inspector for DayZ / Enfusion `.layout` files. It runs entirely in your browser. You open a layout, see it rendered, select widgets, change their properties, and save the result back to your project.
+NIH Layout Studio is a visual editor, renderer, and resource inspector for DayZ / Enfusion `.layout` files. The release-branch browser workflow handles local files, while the native DESIGN viewport being evaluated in PR #49 uses a separate localhost Node service and external Enfusion host. You open a layout, inspect widgets, change their properties, and save the result back to your project.
 
 It understands the resources a layout depends on: imagesets, styles, fonts, and textures. It resolves them from your project, from dependency mods, and from vanilla DayZ GUI files, so the preview looks as close to the game as is practical.
 
-> **Your files stay on your machine.** Layouts, images, fonts, imagesets, and EDDS files are processed locally in your browser. There is no upload server.
+> **Local file handling:** The legacy browser workflow processes selected files in the browser. In the PR #49 native DESIGN workflow, the layout is also sent to a Node service on your own workstation and staged temporarily for the external Enfusion host. No remote upload service is required. See [Native host setup](docs/NATIVE-HOST-SETUP.md).
 
 ## Key features
 
@@ -86,7 +86,7 @@ npm ci
 npm run dev
 ```
 
-Then open the URL that Vite prints (usually `http://localhost:5173`).
+Then open the URL that Vite prints (usually `http://localhost:5173`). **PR #49 native DESIGN rendering additionally requires the external native host, diagnostic DLL, staged project, and running localhost service**; `npm run dev` alone does not start that service. Follow [Native host setup](docs/NATIVE-HOST-SETUP.md).
 
 To build and preview a production bundle:
 
@@ -152,7 +152,8 @@ Always test final layouts in the game.
 | [Features](docs/FEATURES.md) | What the app can and cannot do |
 | [FAQ](docs/FAQ.md) | Common questions |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Fixes for common problems |
-| [Deployment](docs/DEPLOYMENT.md) | Hosting your own copy |
+| [Deployment](docs/DEPLOYMENT.md) | Static hosting and native-deployment limitations |
+| [Native host setup](docs/NATIVE-HOST-SETUP.md) | PR #49 Windows developer prerequisites and startup |
 | [Contributing](CONTRIBUTING.md) | Development and pull request guidelines |
 | [Security](SECURITY.md) | Reporting vulnerabilities |
 | [Changelog](CHANGELOG.md) | Release notes |

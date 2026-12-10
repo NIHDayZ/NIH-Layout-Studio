@@ -1,8 +1,8 @@
 # Deployment
 
-NIH Layout Studio is a static [Vite](https://vite.dev) application. Parsing, rendering, editing, EDDS conversion, imageset work, and resource indexing all run in the user's browser, so hosting it only means serving static files.
+NIH Layout Studio's web interface is built as a static [Vite](https://vite.dev) application. **PR #49's native DESIGN rendering is not part of the static distribution:** it depends on a local Node service and an externally supplied Enfusion executable, staged diagnostic DLL, DayZ root, and disposable native project. A static web deployment alone is not a working native editor. See [Native host setup](NATIVE-HOST-SETUP.md).
 
-The supplied application requires no application server, database, file-upload endpoint, or runtime environment variables.
+The static frontend build needs no database or file-upload backend. The **native DESIGN workflow** requires runtime configuration and a localhost service; it is currently documented only for Windows developer use, not a supported production installer or hosted deployment.
 
 ## Build
 
@@ -24,7 +24,7 @@ npm run preview
 
 ## Cloudflare Pages (recommended)
 
-Cloudflare Pages has a free tier and works well for static apps.
+Cloudflare Pages can host the static frontend. **It does not supply or launch the native service.** Hosted origin compatibility with the localhost service is not validated by the current development-only origin policy.
 
 | Setting | Value |
 | --- | --- |
@@ -57,7 +57,7 @@ On hosts that do not read `_headers`, configure equivalent headers in that host'
 
 ## Privacy model
 
-- Selected project, dependency, vanilla GUI, layout, image, font, imageset, and EDDS files are processed locally by browser JavaScript.
+- Legacy frontend file operations process selected files locally in browser JavaScript. Native DESIGN render requests additionally send layout source to a **local** Node service, which stages artifacts on disk for an external native child.
 - The app does not need to upload those files to a server.
 - **Upload mode** reads selected files into the current browser session and uses export/download to save results.
 - **Source mode** uses the File System Access API for direct read/write access to files or folders the user explicitly grants. Chromium-family desktop browsers provide the best support. Other browsers can use Upload mode.
@@ -72,3 +72,4 @@ If you host your own copy, do not add telemetry, server-side project-file upload
 - [ ] Upload mode works with a sample layout
 - [ ] Source mode works in Chrome or Edge on desktop
 - [ ] License terms are respected. Commercial hosting needs separate permission. See [LICENSE](../LICENSE)
+- [ ] If claiming **native DESIGN** support, complete the separate [native host acceptance gates](NATIVE-HOST-SETUP.md#release-acceptance-gates); static deployment checks alone are insufficient.
