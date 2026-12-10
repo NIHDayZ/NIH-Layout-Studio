@@ -1,0 +1,732 @@
+{
+  "source": "user-supplied screenshots at 46% Workbench/Studio zoom; sampled flat-color pixels, not engine color getters",
+  "pictures": {
+    "workbench": "image(20261031-082627).png",
+    "studioGray": "image(20261031-082944).png",
+    "studioBlack": "image(20261031-082635).png"
+  },
+  "backdrop": {
+    "workbench": [
+      130,
+      130,
+      130
+    ],
+    "studio": [
+      130,
+      130,
+      130
+    ]
+  },
+  "authoredLayout": "tests/fixtures/workbench-grid/NIH_Grid_Complex_Visual.layout",
+  "panelStyle": "rover_sim_colorable",
+  "note": "Color pixels from screenshots and OS capture; cannot prove shader implementation or alpha equation. Distinguish gamma candidate from native-verified getter geometry.",
+  "samples": [
+    {
+      "name": "blue",
+      "authored": [
+        0.25,
+        0.58,
+        0.72,
+        0.94
+      ],
+      "workbench": [
+        136,
+        194,
+        213
+      ],
+      "studioGray": [
+        64,
+        148,
+        184
+      ],
+      "studioBlack": [
+        64,
+        147,
+        183
+      ]
+    },
+    {
+      "name": "orange",
+      "authored": [
+        0.75,
+        0.53,
+        0.27,
+        0.94
+      ],
+      "workbench": [
+        216,
+        186,
+        139
+      ],
+      "studioGray": [
+        191,
+        135,
+        69
+      ],
+      "studioBlack": [
+        191,
+        134,
+        69
+      ]
+    },
+    {
+      "name": "green",
+      "authored": [
+        0.32,
+        0.66,
+        0.49,
+        0.94
+      ],
+      "workbench": [
+        150,
+        204,
+        180
+      ],
+      "studioGray": [
+        82,
+        168,
+        125
+      ],
+      "studioBlack": [
+        82,
+        167,
+        125
+      ]
+    },
+    {
+      "name": "pink",
+      "authored": [
+        0.67,
+        0.41,
+        0.55,
+        0.94
+      ],
+      "workbench": [
+        206,
+        167,
+        189
+      ],
+      "studioGray": [
+        171,
+        105,
+        140
+      ],
+      "studioBlack": [
+        170,
+        105,
+        140
+      ]
+    },
+    {
+      "name": "lavender",
+      "authored": [
+        0.46,
+        0.5,
+        0.7,
+        0.94
+      ],
+      "workbench": [
+        175,
+        182,
+        210
+      ],
+      "studioGray": [
+        117,
+        128,
+        178
+      ],
+      "studioBlack": [
+        116,
+        127,
+        178
+      ]
+    }
+  ],
+  "alphaCalibration": {
+    "source": "user-supplied screenshots 2026-11-01; 7x7 center patch median RGB from PNG files; background RGB 130,130,130",
+    "studioScreenshot": "image(20261101-051118).png",
+    "workbenchScreenshot": "image(20261101-051216).png",
+    "studioScreenshotUrlFlagObserved": "experimentalNativeColorablePanel=1 (cannot verify runtime code loaded from screenshot alone)",
+    "layout": "tests/fixtures/workbench-grid/NIH_Panel_Color_Alpha_Calibration.layout",
+    "colorOrder": [
+      "blue",
+      "orange",
+      "green",
+      "pink",
+      "lavender"
+    ],
+    "authoredAlpha": [
+      1,
+      0.94,
+      0.75,
+      0.5,
+      0.25,
+      0
+    ],
+    "studioPixelCenters": {
+      "x": [
+        346,
+        421,
+        496,
+        571,
+        646
+      ],
+      "y": [
+        249,
+        296,
+        343,
+        390,
+        437,
+        484
+      ]
+    },
+    "workbenchPixelCenters": {
+      "x": [
+        545,
+        622,
+        698,
+        775,
+        851
+      ],
+      "y": [
+        185,
+        233,
+        281,
+        329,
+        376,
+        424
+      ]
+    },
+    "studioRGB": [
+      [
+        [
+          64,
+          148,
+          184
+        ],
+        [
+          191,
+          135,
+          69
+        ],
+        [
+          82,
+          168,
+          125
+        ],
+        [
+          171,
+          105,
+          140
+        ],
+        [
+          117,
+          128,
+          179
+        ]
+      ],
+      [
+        [
+          68,
+          150,
+          186
+        ],
+        [
+          193,
+          138,
+          73
+        ],
+        [
+          86,
+          170,
+          129
+        ],
+        [
+          173,
+          109,
+          143
+        ],
+        [
+          120,
+          131,
+          180
+        ]
+      ],
+      [
+        [
+          82,
+          157,
+          188
+        ],
+        [
+          193,
+          145,
+          87
+        ],
+        [
+          98,
+          174,
+          137
+        ],
+        [
+          176,
+          119,
+          150
+        ],
+        [
+          130,
+          139,
+          183
+        ]
+      ],
+      [
+        [
+          98,
+          156,
+          179
+        ],
+        [
+          184,
+          148,
+          103
+        ],
+        [
+          111,
+          169,
+          141
+        ],
+        [
+          172,
+          128,
+          151
+        ],
+        [
+          136,
+          143,
+          177
+        ]
+      ],
+      [
+        [
+          114,
+          147,
+          160
+        ],
+        [
+          163,
+          143,
+          116
+        ],
+        [
+          122,
+          154,
+          138
+        ],
+        [
+          155,
+          131,
+          144
+        ],
+        [
+          135,
+          140,
+          158
+        ]
+      ],
+      [
+        [
+          130,
+          130,
+          130
+        ],
+        [
+          130,
+          130,
+          130
+        ],
+        [
+          130,
+          130,
+          130
+        ],
+        [
+          130,
+          130,
+          130
+        ],
+        [
+          130,
+          130,
+          130
+        ]
+      ]
+    ],
+    "workbenchRGB": [
+      [
+        [
+          137,
+          200,
+          221
+        ],
+        [
+          224,
+          192,
+          142
+        ],
+        [
+          154,
+          212,
+          186
+        ],
+        [
+          214,
+          172,
+          196
+        ],
+        [
+          180,
+          188,
+          218
+        ]
+      ],
+      [
+        [
+          136,
+          194,
+          213
+        ],
+        [
+          216,
+          186,
+          139
+        ],
+        [
+          150,
+          204,
+          180
+        ],
+        [
+          206,
+          167,
+          189
+        ],
+        [
+          175,
+          182,
+          210
+        ]
+      ],
+      [
+        [
+          130,
+          174,
+          189
+        ],
+        [
+          192,
+          168,
+          133
+        ],
+        [
+          141,
+          182,
+          163
+        ],
+        [
+          184,
+          153,
+          170
+        ],
+        [
+          160,
+          165,
+          187
+        ]
+      ],
+      [
+        [
+          127,
+          157,
+          168
+        ],
+        [
+          169,
+          152,
+          129
+        ],
+        [
+          134,
+          163,
+          149
+        ],
+        [
+          163,
+          142,
+          154
+        ],
+        [
+          146,
+          150,
+          166
+        ]
+      ],
+      [
+        [
+          127,
+          144,
+          151
+        ],
+        [
+          152,
+          142,
+          128
+        ],
+        [
+          131,
+          148,
+          140
+        ],
+        [
+          149,
+          136,
+          143
+        ],
+        [
+          138,
+          140,
+          149
+        ]
+      ],
+      [
+        [
+          130,
+          130,
+          130
+        ],
+        [
+          130,
+          130,
+          130
+        ],
+        [
+          130,
+          130,
+          130
+        ],
+        [
+          130,
+          130,
+          130
+        ],
+        [
+          130,
+          130,
+          130
+        ]
+      ]
+    ],
+    "note": "These are screenshots, NOT native runtime color getters or verified gamma shader internals. Studio screenshot opaque-row RGB is the direct authored-byte mapping despite gamma-looking URL; check active code via browser computedStyle before interpreting alpha/model comparison.",
+    "correctedSingleLayer": {
+      "screenshot": "image(20261101-052910).png",
+      "description": "Studio gamma experiment after preventing duplicate styled-image paint. Verified with uploaded screenshot, 7x7 central median samples at same Studio sampling centers.",
+      "studioRGB": [
+        [
+          [
+            136,
+            199,
+            220
+          ],
+          [
+            224,
+            191,
+            141
+          ],
+          [
+            152,
+            211,
+            184
+          ],
+          [
+            213,
+            170,
+            194
+          ],
+          [
+            179,
+            186,
+            217
+          ]
+        ],
+        [
+          [
+            136,
+            195,
+            215
+          ],
+          [
+            219,
+            188,
+            141
+          ],
+          [
+            151,
+            207,
+            181
+          ],
+          [
+            208,
+            168,
+            191
+          ],
+          [
+            176,
+            183,
+            212
+          ]
+        ],
+        [
+          [
+            135,
+            182,
+            198
+          ],
+          [
+            201,
+            176,
+            139
+          ],
+          [
+            147,
+            191,
+            171
+          ],
+          [
+            192,
+            160,
+            178
+          ],
+          [
+            167,
+            172,
+            195
+          ]
+        ],
+        [
+          [
+            133,
+            165,
+            175
+          ],
+          [
+            177,
+            161,
+            136
+          ],
+          [
+            141,
+            171,
+            157
+          ],
+          [
+            172,
+            150,
+            162
+          ],
+          [
+            155,
+            158,
+            174
+          ]
+        ],
+        [
+          [
+            131,
+            147,
+            152
+          ],
+          [
+            153,
+            145,
+            132
+          ],
+          [
+            135,
+            150,
+            143
+          ],
+          [
+            150,
+            140,
+            146
+          ],
+          [
+            142,
+            144,
+            151
+          ]
+        ],
+        [
+          [
+            130,
+            130,
+            130
+          ],
+          [
+            130,
+            130,
+            130
+          ],
+          [
+            130,
+            130,
+            130
+          ],
+          [
+            130,
+            130,
+            130
+          ],
+          [
+            130,
+            130,
+            130
+          ]
+        ]
+      ],
+      "workbenchDifferenceByAlpha": [
+        {
+          "alpha": 1,
+          "meanAbsoluteRGBDifference": 1.2667,
+          "maxChannelDifference": 2
+        },
+        {
+          "alpha": 0.94,
+          "meanAbsoluteRGBDifference": 1.6,
+          "maxChannelDifference": 3
+        },
+        {
+          "alpha": 0.75,
+          "meanAbsoluteRGBDifference": 7.5333,
+          "maxChannelDifference": 9
+        },
+        {
+          "alpha": 0.5,
+          "meanAbsoluteRGBDifference": 7.8667,
+          "maxChannelDifference": 9
+        },
+        {
+          "alpha": 0.25,
+          "meanAbsoluteRGBDifference": 2.8667,
+          "maxChannelDifference": 4
+        },
+        {
+          "alpha": 0,
+          "meanAbsoluteRGBDifference": 0,
+          "maxChannelDifference": 0
+        }
+      ],
+      "overallMeanAbsoluteRGBDifference": 3.5222,
+      "status": "Single-layer painting confirmed; RGB transfer close for alpha 1 and 0.94; native intermediate alpha formula not recovered"
+    }
+  }
+}

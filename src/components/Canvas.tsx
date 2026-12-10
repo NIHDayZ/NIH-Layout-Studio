@@ -1,13 +1,21 @@
 import { SdfTextCanvas } from "../project/SdfTextCanvas";
 import { TraceWidgetGeometry } from "../renderer/WidgetGeometryDiagnostic";
-import { PlanConstrainedGrid, PlanGrid, ResolveNativeGridCounts } from "../renderer/GridLayout";
+import { CompareLiveToSnapshot } from "../renderer/engine/GeometryComparison";
+import { MeasureLayoutTree } from "../renderer/engine/LayoutMeasurement";
+import { ArrangeMeasuredGeometry } from "../renderer/engine/GeometrySnapshot";
+import type { ArrangedWidget } from "../renderer/engine/GeometryCore";
+import { PlanLiveManagedChildren, PlanLiveGridContent } from "../renderer/engine/LiveManagedGeometry";
+
 import { SelectWorkbenchControlFontSize } from "../renderer/ControlFontSizing";
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { PreviewNativeColorablePanelColor, PreviewNativeColorablePanelSrgbColor } from "../renderer/engine/NativeColorablePanelPreview";
+import { MeasureBitmapAdvance } from "../renderer/engine/TextLineMetrics";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import type { LayoutNode } from "../model/LayoutTypes";
 import type { ProjectWorkspaceModel, WidgetStyleDefinition } from "../project/ProjectTypes";
 import { ResolveProjectBitmapFont, ResolveProjectSdfFont, ResolveProjectFont, ResolveProjectImage, ResolveProjectWidgetStyle } from "../project/ProjectWorkspace";
 import type { BitmapFontDefinition } from "../project/FntParser";
 import {
+	FitUnresolvedCssFontSize,
 	GetFlag,
 	GetNumber,
 	GetNodeProperty,
@@ -116,6 +124,7 @@ function ModulationToCss(value: [number, number, number, number]) {
 interface RenderNodeProps {
 	node: LayoutNode;
 	forcedRect?: Rect;
+	geometryById?: ReadonlyMap<string, ArrangedWidget>;
 	parent: Rect;
 	selected: LayoutNode | null;
 	selectedIds: string[];
@@ -154,13 +163,22 @@ function GetWidgetKind(node: LayoutNode) {
 }
 
 function GetPanelBackground(node: LayoutNode): string | undefined {
-	const color = ParseColor(GetNodeProperty(node, "color"));
+	const authoredColor = GetNodeProperty(node, "color");
+	const color = ParseColor(authoredColor);
 	if (!color)
 		return undefined;
 
-	const style = (GetNodeProperty(node, "style") ?? "").toLowerCase();
+	const style = (GetNodeProperty(node, "style") ?? "").trim().toLowerCase();
+	if (experimentalNativeColorablePanel && style === "rover_sim_colorable") {
+		if (experimentalNativeColorableSRGB)
+			return PreviewNativeColorablePanelSrgbColor(authoredColor) ?? color;
+		return PreviewNativeColorablePanelColor(authoredColor) ?? color;
+	}
+	// Native PanelWidgetClass without an authored style resolves to "blank":
+	// it remains visible and retains its color/alpha, but paints no fill.
+	// Do not synthesize a colored rectangle for that implicit blank style.
 	if (!style || style === "blank" || style === "empty")
-		return style === "blank" || style === "empty" ? undefined : color;
+		return undefined;
 
 	if (style.includes("colorable") || style.includes("panel") || style.includes("expansion"))
 		return color;
@@ -211,20 +229,6 @@ function BuildWidgetStyle(node: LayoutNode, rect: Rect, selected: boolean, debug
 	return style;
 }
 
-function MeasureBitmapLine(font: BitmapFontDefinition, text: string, scale: number) {
-	let width = 0;
-	let previous = -1;
-	for (const character of Array.from(text)) {
-		const codePoint = character.codePointAt(0) ?? 0;
-		if (previous >= 0)
-			width += (font.kerning.get(`${previous}:${codePoint}`) ?? 0) * scale;
-		const glyph = font.glyphs.get(codePoint);
-		width += (glyph?.advance ?? font.nominalSize * 0.5) * scale;
-		previous = codePoint;
-	}
-	return width;
-}
-
 function RenderBitmapText(node: LayoutNode, rect: Rect, font: BitmapFontDefinition, color: string, textStyle = ResolveControlTextStyle(node, rect)) {
 	const text = GetNodeProperty(node, "text") ?? "";
 	const scale = Math.max(0.05, textStyle.fontSize / Math.max(1, font.nominalSize));
@@ -240,7 +244,7 @@ function RenderBitmapText(node: LayoutNode, rect: Rect, font: BitmapFontDefiniti
 	const glyphNodes = [];
 	for (let lineIndex = 0; lineIndex < lines.length; ++lineIndex) {
 		const line = lines[lineIndex];
-		const lineWidth = MeasureBitmapLine(font, line, scale);
+		const lineWidth = MeasureBitmapAdvance(font, line, scale, "renderer-fallback") ?? 0;
 		let cursorX = textStyle.hAlign === "center" ? (rect.width - lineWidth) * 0.5 : textStyle.hAlign === "right" ? rect.width - lineWidth : 0;
 		let previous = -1;
 		for (const [characterIndex, character] of Array.from(line).entries()) {
@@ -319,7 +323,10 @@ const experimentalFnt5FitRatio = (() => {
 const debugTextResolution = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("debugFnt5Sampling") === "1";
 const debugHudGeometry = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("debugHudGeometry") === "1";
 const experimentalWorkbenchControlFonts = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("experimentalWorkbenchControlFonts") === "1";
-const experimentalWorkbenchBackdrop = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("experimentalWorkbenchBackdrop") === "1";
+// Phase 2Q research hypothesis; off unless explicitly requested.
+const experimentalNativeColorablePanel = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("experimentalNativeColorablePanel") === "1";
+// Phase 2U A/B transfer control, only inside the existing colorable-panel experiment.
+const experimentalNativeColorableSRGB = experimentalNativeColorablePanel && new URLSearchParams(window.location.search).get("experimentalNativeColorableSRGB") === "1";
 const loggedTextRoutes = new Set<string>();
 function RenderText(node: LayoutNode, rect: Rect, project: ProjectWorkspaceModel | null, dependencyProjects: ProjectWorkspaceModel[], vanillaProject: ProjectWorkspaceModel | null) {
 	const text = GetNodeProperty(node, "text") ?? "";
@@ -353,6 +360,10 @@ function RenderText(node: LayoutNode, rect: Rect, project: ProjectWorkspaceModel
 			console.info("[NIH Layout Studio][Text route]", {
 				widget: node.name, widgetId: node.id, text: text.slice(0, 100),
 				fontPath: fontPath ?? null, route,
+				widgetHeight: rect.height,
+				inferredFontSize: textStyle.fontSize,
+				effectiveCssFallbackFontSize: route === "CSS fallback"
+					? FitUnresolvedCssFontSize(node, rect, textStyle.fontSize) : null,
 				resolvedSdf: sdfFont?.fnt5Name ?? null,
 				resolvedBitmap: bitmapFont?.name ?? null,
 				fontOverride: fontOverride ?? null,
@@ -389,6 +400,12 @@ function RenderText(node: LayoutNode, rect: Rect, project: ProjectWorkspaceModel
 	}
 	if (bitmapFont)
 		return RenderBitmapText(node, rect, bitmapFont, color, textStyle);
+
+	// A missing .fnt/.fsdf must not make CSS paint a nominal MetronBook72
+	// generator size inside a much shorter HUD label. Loaded SDF, bitmap,
+	// and browser fonts keep their own metrics and authored sizes.
+	if (!fontOverride)
+		textStyle.fontSize = FitUnresolvedCssFontSize(node, rect, textStyle.fontSize);
 
 	const justifyContent = textStyle.hAlign === "center" ? "center" : textStyle.hAlign === "right" ? "flex-end" : "flex-start";
 	const alignItems = textStyle.vAlign === "center" ? "center" : textStyle.vAlign === "bottom" ? "flex-end" : "flex-start";
@@ -689,75 +706,34 @@ const experimentalGridLayout = typeof window !== "undefined" && new URLSearchPar
 // Separate opt-in: apply RTTI-verified native fixed-cell arithmetic only to
 // constrained grids; retain intrinsic sizing for Size To Content widgets.
 const experimentalNativeConstrainedGrid = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("experimentalNativeConstrainedGrid") === "1";
+// Research-only: apply the fixed-child native Wrap candidate to eligible widgets.
+const experimentalNativeWrapLayout = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("experimentalNativeWrapLayout") === "1";
 const debugSpacerLayout = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("debugSpacerLayout") === "1";
 const loggedSpacerLayouts = new Set<string>();
 
-function GetSpacerDirection(node: LayoutNode): "row" | "column" {
-	const orientation = (GetNodeProperty(node, "orientation") ?? GetNodeProperty(node, "Orientation") ?? "").toLowerCase();
-	if (orientation.includes("horizontal") || orientation === "h" || orientation === "0")
-		return "row";
-	return "column";
-}
-
-function GetSpacerGap(node: LayoutNode): number {
-	const raw = Number(GetNodeProperty(node, "Spacing") ?? GetNodeProperty(node, "spacing") ?? GetNodeProperty(node, "Gap") ?? GetNodeProperty(node, "Margin") ?? GetNodeProperty(node, "margin") ?? 0);
-	return Number.isFinite(raw) ? Math.max(0, raw) : 0;
-}
-
-function GetGridPlan(node: LayoutNode, childParent: Rect) {
-	const children = node.children.map((child) => ResolveRect(child, childParent));
-	// Parent-relative children are rendered at their resolved sizes, but must
-	// not contribute that same parent-dependent size to intrinsic measurement.
-	const measured = children.map((childRect, index) => ({
-		...childRect,
-		width: GetFlag(node.children[index], "hexactsize") ? childRect.width : 0,
-		height: GetFlag(node.children[index], "vexactsize") ? childRect.height : 0
-	}));
-	const configuredColumns = GetNumber(node, "Columns", 0);
-	const configuredRows = GetNumber(node, "Rows", 0);
-	if (experimentalNativeConstrainedGrid && !GetFlag(node, "Size To Content H") && !GetFlag(node, "Size To Content V")) {
-		// Verified GridSpacerWidget property-load routine at image VA
-		// 0x1408DED50 defaults both Rows and Columns independently to 3.
-		const { columns, rows } = ResolveNativeGridCounts(configuredColumns, configuredRows);
-		return PlanConstrainedGrid(children.length, columns, rows,
-			{ width: childParent.width, height: childParent.height }, GetNumber(node, "Margin", 0), GetNumber(node, "Padding", 0));
-	}
-	return PlanGrid(children, configuredColumns, configuredRows, GetSpacerGap(node), measured, { width: childParent.width, height: childParent.height });
-}
-
-function RenderChildren(node: LayoutNode, rect: Rect, selected: LayoutNode | null, selectedIds: string[], onSelect: (node: LayoutNode, additive?: boolean) => void, onGeometryChange: RenderNodeProps["onGeometryChange"], zoom: number, debug: CanvasDebugOptions, project: ProjectWorkspaceModel | null, dependencyProjects: ProjectWorkspaceModel[], vanillaProject: ProjectWorkspaceModel | null, snapEnabled: boolean, snapSize: number, onContextMenu: RenderNodeProps["onContextMenu"]) {
+function RenderChildren(node: LayoutNode, rect: Rect, selected: LayoutNode | null, selectedIds: string[], onSelect: (node: LayoutNode, additive?: boolean) => void, onGeometryChange: RenderNodeProps["onGeometryChange"], zoom: number, debug: CanvasDebugOptions, project: ProjectWorkspaceModel | null, dependencyProjects: ProjectWorkspaceModel[], vanillaProject: ProjectWorkspaceModel | null, snapEnabled: boolean, snapSize: number, onContextMenu: RenderNodeProps["onContextMenu"], geometryById?: ReadonlyMap<string, ArrangedWidget>) {
 	const kind = GetWidgetKind(node);
 	const childParent: Rect = { x: 0, y: 0, width: Math.max(0, rect.width), height: Math.max(0, rect.height) };
 
+	if (geometryById)
+		return node.children.map((child, index) => (
+			<RenderNode key={`${child.name}-${index}`} node={child} parent={childParent} geometryById={geometryById} selected={selected} selectedIds={selectedIds} onSelect={onSelect} onGeometryChange={onGeometryChange} zoom={zoom} debug={debug} project={project} dependencyProjects={dependencyProjects} vanillaProject={vanillaProject} snapEnabled={snapEnabled} snapSize={snapSize} onContextMenu={onContextMenu} />
+		));
 	if (!kind.isSpacer)
 		return node.children.map((child, index) => (
 			<RenderNode key={`${child.name}-${index}`} node={child} parent={childParent} selected={selected} selectedIds={selectedIds} onSelect={onSelect} onGeometryChange={onGeometryChange} zoom={zoom} debug={debug} project={project} dependencyProjects={dependencyProjects} vanillaProject={vanillaProject} snapEnabled={snapEnabled} snapSize={snapSize} onContextMenu={onContextMenu} />
 		));
 
-	// WrapSpacer and GridSpacer have different positioning semantics. Keep the
-	// authored geometry for WrapSpacer children; the sequential GridSpacer
-	// approximation is provisional until Enfusion grid rules are verified.
-	const direction = GetSpacerDirection(node);
-	const gap = GetSpacerGap(node);
 	const isGridSpacer = node.type.toLowerCase().includes("gridspacerwidget");
-	let cursor = 0;
-	const gridPlan = isGridSpacer && experimentalGridLayout ? GetGridPlan(node, childParent) : null;
+	const plan = PlanLiveManagedChildren(node, childParent, {
+		gridLayout: experimentalGridLayout,
+		nativeConstrainedGrid: experimentalNativeConstrainedGrid,
+		nativeWrapLayout: experimentalNativeWrapLayout
+	});
+	const { gridPlan, direction, gap } = plan;
 	return node.children.map((child, index) => {
 		const natural = ResolveRect(child, childParent);
-		let childRect = natural;
-		if (gridPlan) {
-			childRect = gridPlan.rects[index];
-		} else if (isGridSpacer) {
-			if (direction === "column") {
-				const height = natural.height > 0 ? natural.height : childParent.height;
-				childRect = { x: natural.x, y: cursor, width: natural.width, height };
-				cursor += height + gap;
-			} else {
-				const width = natural.width > 0 ? natural.width : childParent.width;
-				childRect = { x: cursor, y: natural.y, width, height: natural.height };
-				cursor += width + gap;
-			}
-		}
+		const childRect = plan.rects[index];
 		if (debugSpacerLayout && loggedSpacerLayouts.size < 160) {
 			const key = JSON.stringify([node.id, child.id, childParent.width, childParent.height, natural, childRect]);
 			if (!loggedSpacerLayouts.has(key)) {
@@ -785,13 +761,13 @@ function RenderChildren(node: LayoutNode, rect: Rect, selected: LayoutNode | nul
 	});
 }
 
-function RenderNode({ node, parent, forcedRect, selected, selectedIds, onSelect, onGeometryChange, zoom, debug, project, dependencyProjects, vanillaProject, snapEnabled, snapSize, onContextMenu }: RenderNodeProps) {
+function RenderNode({ node, parent, forcedRect, geometryById, selected, selectedIds, onSelect, onGeometryChange, zoom, debug, project, dependencyProjects, vanillaProject, snapEnabled, snapSize, onContextMenu }: RenderNodeProps) {
 	if (!IsRenderableNode(node))
 		return null;
 	if (GetNodeProperty(node, "visible") === "0")
 		return null;
 
-	const resolvedRect = forcedRect ?? ResolveRect(node, parent);
+	const resolvedRect = geometryById?.get(node.id)?.localRect ?? forcedRect ?? ResolveRect(node, parent);
 	const [dragRect, setDragRect] = useState<Rect | null>(null);
 	const [hovered, setHovered] = useState(false);
 	const [pressed, setPressed] = useState(false);
@@ -799,8 +775,8 @@ function RenderNode({ node, parent, forcedRect, selected, selectedIds, onSelect,
 	const kind = GetWidgetKind(node);
 	// Opt-in sizing applies before child placement so bottom/center anchors stay
 	// attached to the same parent edge when content requires a larger grid.
-	if (experimentalGridLayout && kind.isSpacer && node.type.toLowerCase().includes("gridspacerwidget") && !dragRect) {
-		const plan = GetGridPlan(node, { x: 0, y: 0, width: rect.width, height: rect.height });
+	if (!geometryById && experimentalGridLayout && kind.isSpacer && node.type.toLowerCase().includes("gridspacerwidget") && !dragRect) {
+		const plan = PlanLiveGridContent(node, { x: 0, y: 0, width: rect.width, height: rect.height }, experimentalNativeConstrainedGrid);
 		const width = GetFlag(node, "Size To Content H") ? Math.max(rect.width, plan.contentWidth) : rect.width;
 		const height = GetFlag(node, "Size To Content V") ? Math.max(rect.height, plan.contentHeight) : rect.height;
 		const halign = (GetNodeProperty(node, "halign") ?? "").toLowerCase();
@@ -819,6 +795,13 @@ function RenderNode({ node, parent, forcedRect, selected, selectedIds, onSelect,
 	const disabled = GetFlag(node, "disabled");
 	const visualState = resolvedWidgetStyle ? SelectVisualState(resolvedWidgetStyle.definition, disabled, pressed, hovered, isSelected) : "normal";
 	const style = BuildWidgetStyle(node, rect, isSelected, debug);
+	// Phase 2Q: the CSS colorable fill and the native-style imageset are
+	// alternative paint paths. Painting both compounds alpha and allows the
+	// authored-RGB style sprite to cover the gamma-encoded CSS result.
+	// Keep this single-fill treatment experimental; other styles retain
+	// their existing imageset chrome.
+	const useExperimentalColorableFill = experimentalNativeColorablePanel && kind.isPanel
+		&& (GetNodeProperty(node, "style") ?? "").trim().toLowerCase() === "rover_sim_colorable";
 	if (!isSelected && isMultiSelected)
 		style.outline = "1px dashed #5aa7d7";
 	if (kind.isScroll)
@@ -896,11 +879,11 @@ function RenderNode({ node, parent, forcedRect, selected, selectedIds, onSelect,
 			onPointerLeave={() => { setHovered(false); setPressed(false); }}
 			onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); onSelect(node, false); onContextMenu(node, event.clientX, event.clientY); }}
 		>
-			{RenderStyleChrome(node, rect, visualState, project, dependencyProjects, vanillaProject)}
+			{!useExperimentalColorableFill && RenderStyleChrome(node, rect, visualState, project, dependencyProjects, vanillaProject)}
 			{RenderWidgetContent(node, rect, visualState, debug, project, dependencyProjects, vanillaProject)}
 			{debug.showNames && isSelected && <span className="widget-name-badge">{node.name}</span>}
 			{debug.showAnchors && isSelected && <AnchorOverlay node={node} />}
-			{RenderChildren(node, rect, selected, selectedIds, onSelect, onGeometryChange, zoom, debug, project, dependencyProjects, vanillaProject, snapEnabled, snapSize, onContextMenu)}
+			{RenderChildren(node, rect, selected, selectedIds, onSelect, onGeometryChange, zoom, debug, project, dependencyProjects, vanillaProject, snapEnabled, snapSize, onContextMenu, geometryById)}
 			{isSelected && (
 				<>
 					{["nw", "n", "ne", "e", "se", "s", "sw", "w"].map((handle) => (
@@ -915,6 +898,46 @@ function RenderNode({ node, parent, forcedRect, selected, selectedIds, onSelect,
 export function Canvas({ nodes, selected, selectedIds, onSelect, onGeometryChange, width, height, zoom, debug, project, dependencyProjects, vanillaProject, snapEnabled, snapSize, showGrid, onContextMenu }: CanvasProps) {
 	const root: Rect = { x: 0, y: 0, width, height };
 	const canvasRef = useRef<HTMLDivElement>(null);
+	const snapshotEnabled = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("experimentalGeometrySnapshot") === "1";
+	// Phase 2O research-only preview. Requires the shared snapshot path as well.
+	// Intentionally no production UI control or default behavior change.
+	const relativeGridPreviewEnabled = snapshotEnabled && typeof window !== "undefined"
+		&& new URLSearchParams(window.location.search).get("experimentalGridRelativeContent") === "1";
+	// Phase 3I research-only: require snapshot + relative-grid preview plus
+	// separate explicit opt-in. Defaults and existing probes stay unchanged.
+	const allocatedParentGridPreviewEnabled = relativeGridPreviewEnabled && typeof window !== "undefined"
+		&& new URLSearchParams(window.location.search).get("experimentalAllocatedParentRelativeGrid") === "1";
+	const allocatedSingleAxisGridPreviewEnabled = allocatedParentGridPreviewEnabled && typeof window !== "undefined"
+		&& new URLSearchParams(window.location.search).get("experimentalAllocatedParentSingleAxisGrid") === "1";
+	const nestedGridPreviewEnabled = allocatedSingleAxisGridPreviewEnabled && typeof window !== "undefined"
+		&& new URLSearchParams(window.location.search).get("experimentalNestedGridAllocation") === "1";
+	const geometryById = useMemo(() => {
+		if (!snapshotEnabled)
+			return undefined;
+		const snapshot = ArrangeMeasuredGeometry(MeasureLayoutTree(nodes), root, 1, {
+			constrainedGrid: relativeGridPreviewEnabled,
+			gridRelativeContentPrototype: relativeGridPreviewEnabled,
+			gridAllocatedParentRelativePrototype: allocatedParentGridPreviewEnabled,
+			gridAllocatedParentSingleAxisPrototype: allocatedSingleAxisGridPreviewEnabled,
+			gridNestedAllocationPrototype: nestedGridPreviewEnabled,
+			fixedWrap: typeof window !== "undefined" && new URLSearchParams(window.location.search).get("experimentalSnapshotManaged") === "1",
+			fixedWrapPreview: typeof window !== "undefined" && new URLSearchParams(window.location.search).get("experimentalSnapshotManaged") === "1"
+		});
+		if (snapshot.issues.some((issue) => issue.code === "duplicate-widget-id"))
+			return undefined;
+		return snapshot.byId;
+	}, [snapshotEnabled, relativeGridPreviewEnabled, allocatedParentGridPreviewEnabled, allocatedSingleAxisGridPreviewEnabled, nestedGridPreviewEnabled, nodes, width, height]);
+	const compareGeometry = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("compareGeometryPipelines") === "1";
+	useEffect(() => {
+		if (!compareGeometry)
+			return;
+		const comparison=CompareLiveToSnapshot(nodes,root,{
+			gridLayout: experimentalGridLayout,
+			nativeConstrainedGrid: experimentalNativeConstrainedGrid,
+			nativeWrapLayout: experimentalNativeWrapLayout
+		});
+		console.info("[NIH Layout Studio][Geometry comparison]",comparison);
+	},[compareGeometry,nodes,width,height]);
 	const geometryTraceEnabled = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("debugWidgetGeometry") === "1";
 	useEffect(() => {
 		if (!geometryTraceEnabled || !selected)
@@ -959,12 +982,13 @@ export function Canvas({ nodes, selected, selectedIds, onSelect, onGeometryChang
 
 	return (
 		<div className="canvas-shell">
-			<div ref={canvasRef} className={`canvas ${showGrid ? "canvas-grid" : ""}`} style={{ width, height, ...(showGrid ? { ["--grid-size" as string]: `${snapSize}px` } : {}), ...(experimentalWorkbenchBackdrop ? { backgroundColor: "rgb(130,130,130)" } : {}) }} onMouseDown={() => undefined}>
+			<div ref={canvasRef} className={`canvas ${showGrid ? "canvas-grid" : ""}`} style={{ width, height, ...(showGrid ? { ["--grid-size" as string]: `${snapSize}px` } : {}) }} onMouseDown={() => undefined}>
 				{nodes.map((node, index) => (
 					<RenderNode
 						key={`${node.name}-${index}`}
 						node={node}
 						parent={root}
+						geometryById={geometryById}
 						selected={selected}
 						selectedIds={selectedIds}
 						onSelect={onSelect}

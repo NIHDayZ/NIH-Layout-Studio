@@ -1,10 +1,15 @@
 import { MakeCopiedWidgetNameFromNames } from "./model/WidgetCopyName";
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent } from "react";
-import { Canvas, type CanvasDebugOptions } from "./components/Canvas";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type WheelEvent, type SyntheticEvent } from "react";
+import type { CanvasDebugOptions } from "./components/Canvas";
+import { NativeEnfusionViewport } from "./components/NativeEnfusionViewport";
+import { NativeConnection } from "./components/NativeConnection";
+import { GetNativeResourceNamespaces } from "./project/NativeResourceNamespaces";
 import { ProjectPanel } from "./components/ProjectPanel";
 import { PropertyInspector, type FontResourceOption, type ImageSetResourceOption, type StyleResourceOption } from "./components/PropertyInspector";
 import { ImageSetInspector } from "./components/ImageSetInspector";
 import { RenderStatus } from "./components/RenderStatus";
+import { NativeCompatibilityReview, NativeCompatibilityWarnings } from "./components/NativeCompatibilityWarnings";
+import { InspectNativePropertyCompatibility } from "./renderer/engine/NativePropertyCompatibility";
 import { WidgetTree } from "./components/WidgetTree";
 import type { LayoutDocument, LayoutNode, LayoutProperty, LayoutProblem } from "./model/LayoutTypes";
 import { RectToLayoutGeometry, ResolveRect, type Rect } from "./renderer/LayoutMath";
@@ -100,6 +105,12 @@ function RenameSourceBlockRoot(block: string[], type: string, oldName: string, n
 	if (block.length === 0)
 		return block;
 	const copy = [...block];
+	// Keep pre-ID declarations anonymous when copying. Rename only their
+	// existing friendly Name property (or insert Name if it was absent).
+	const localSource = copy.join("\n");
+	const root = new LayoutParser().Parse(localSource).roots[0];
+	if (root?.type === type && root.sourceHasNoIdentifier)
+		return PatchNodeName(localSource, root, newName).split("\n");
 	const escapedType = type.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	const escapedName = oldName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	copy[0] = copy[0].replace(new RegExp(`^(\\s*${escapedType}\\s+)${escapedName}(\\s*\\{?.*)$`), `$1${newName}$2`);
@@ -275,6 +286,25 @@ function PatchNodeProperties(source: string, node: LayoutNode, changes: Array<{ 
 }
 
 function PatchNodeName(source: string, node: LayoutNode, name: string): string {
+	if (node.sourceHasNoIdentifier) {
+		if (node.properties.some((property) => property.name.toLowerCase() === "name"))
+			return PatchNodeProperties(source, node, [{ name: "Name", rawValue: JSON.stringify(name) }]);
+		// For unnamed legacy nodes without a Name property, insert the
+		// friendly label after the declaration's opening brace.
+		const { eol, lines } = SplitSourceLines(source);
+		const start = node.line - 1;
+		if (start < 0 || start >= lines.length)
+			return source;
+		let opening = start;
+		if (!lines[opening].trimEnd().endsWith("{")) {
+			opening += 1;
+			if (lines[opening]?.trim() !== "{")
+				return source;
+		}
+		const indent = (lines[start].match(/^\s*/)?.[0] ?? "") + "\t";
+		lines.splice(opening + 1, 0, `${indent}Name ${JSON.stringify(name)}`);
+		return lines.join(eol);
+	}
 	const { eol, lines } = SplitSourceLines(source);
 	const index = node.line - 1;
 	if (index < 0 || index >= lines.length)
@@ -365,10 +395,7 @@ function PatchDuplicateNode(source: string, node: LayoutNode, newName: string): 
 	const range = FindNodeLineRange(source, node);
 	if (!range)
 		return source;
-	const block = lines.slice(range.start, range.end + 1);
-	const escapedType = node.type.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	const escapedName = node.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	block[0] = block[0].replace(new RegExp(`^(\\s*${escapedType}\\s+)${escapedName}(\\s*\\{?.*)$`), `$1${newName}$2`);
+	const block = RenameSourceBlockRoot(lines.slice(range.start, range.end + 1), node.type, node.name, newName);
 	lines.splice(range.end + 1, 0, ...block);
 	return lines.join(eol);
 }
@@ -382,6 +409,49 @@ function FindNodeByTypeAndName(nodes: LayoutNode[], type: string, name: string):
 			return child;
 	}
 	return null;
+}
+
+function FindNodesByTypeAndName(nodes: LayoutNode[], type: string, name: string): LayoutNode[] {
+	const matches: LayoutNode[] = [];
+	function Visit(items: LayoutNode[]) {
+		for (const item of items) {
+			if (item.type === type && item.name === name)
+				matches.push(item);
+			Visit(item.children);
+		}
+	}
+	Visit(nodes);
+	return matches;
+}
+
+function GetWidgetDisplayName(node: LayoutNode): string {
+	const friendlyName = node.properties.find((property) => property.name.toLowerCase() === "name")?.value?.trim();
+	return friendlyName || node.name;
+}
+
+function GetWidgetHierarchyPath(nodes: LayoutNode[], targetId: string, parents: string[] = []): string[] | null {
+	for (const node of nodes) {
+		const path = [...parents, GetWidgetDisplayName(node)];
+		if (node.id === targetId)
+			return path;
+		const childPath = GetWidgetHierarchyPath(node.children, targetId, path);
+		if (childPath)
+			return childPath;
+	}
+	return null;
+}
+
+function GetReparentTargets(nodes: LayoutNode[], moving: LayoutNode): LayoutNode[] {
+	const targets: LayoutNode[] = [];
+	function Visit(items: LayoutNode[]) {
+		for (const item of items) {
+			if (item.id !== moving.id && !ContainsNode(moving, item.id))
+				targets.push(item);
+			Visit(item.children);
+		}
+	}
+	Visit(nodes);
+	return targets;
 }
 
 function InsertChildBlock(source: string, target: LayoutNode, blockLines: string[]): string {
@@ -412,10 +482,27 @@ function PatchReparentNode(source: string, moving: LayoutNode, target: LayoutNod
 	const block = lines.slice(movingRange.start, movingRange.end + 1);
 	const removed = PatchDeleteNode(source, moving);
 	const reparsed = parser.Parse(removed);
-	const targetAfterRemoval = FindNodeByTypeAndName(reparsed.roots, target.type, target.name);
-	if (!targetAfterRemoval)
+	const possibleTargets = FindNodesByTypeAndName(reparsed.roots, target.type, target.name);
+	if (possibleTargets.length !== 1)
 		return source;
-	return InsertChildBlock(removed, targetAfterRemoval, block);
+	return InsertChildBlock(removed, possibleTargets[0], block);
+}
+
+function PatchReorderSiblingNode(source: string, moving: LayoutNode, target: LayoutNode, placement: "before" | "after"): string {
+	const movingRange = FindNodeLineRange(source, moving);
+	const targetRange = FindNodeLineRange(source, target);
+	if (!movingRange || !targetRange)
+		return source;
+	if (movingRange.end >= targetRange.start && targetRange.end >= movingRange.start)
+		return source;
+	const { eol, lines } = SplitSourceLines(source);
+	const movingBlock = lines.slice(movingRange.start, movingRange.end + 1);
+	lines.splice(movingRange.start, movingRange.end - movingRange.start + 1);
+	const targetStart = targetRange.start > movingRange.end ? targetRange.start - movingBlock.length : targetRange.start;
+	const targetEnd = targetRange.end > movingRange.end ? targetRange.end - movingBlock.length : targetRange.end;
+	const insertIndex = placement === "before" ? targetStart : targetEnd + 1;
+	lines.splice(insertIndex, 0, ...movingBlock);
+	return lines.join(eol);
 }
 
 function PatchSwapSiblingNodes(source: string, first: LayoutNode, second: LayoutNode): string {
@@ -543,6 +630,16 @@ function CloseToolbarMenus() {
 	window.document.querySelectorAll<HTMLDetailsElement>("details.toolbar-menu[open]").forEach((menu) => { menu.open = false; });
 }
 
+function OnToolbarMenuToggle(event: SyntheticEvent<HTMLDetailsElement>) {
+	const currentMenu = event.currentTarget;
+	if (!currentMenu.open)
+		return;
+	window.document.querySelectorAll<HTMLDetailsElement>("details.toolbar-menu[open]").forEach((menu) => {
+		if (menu !== currentMenu)
+			menu.open = false;
+	});
+}
+
 const resolutions = [
 	{ label: "1920 × 1080", width: 1920, height: 1080 },
 	{ label: "2560 × 1440", width: 2560, height: 1440 },
@@ -592,6 +689,16 @@ function BuildWorkspaceFontOptions(workspace: ProjectWorkspaceModel | null, sour
 		});
 	}
 
+	// Resource selection must not depend on font decoding support. Native Enfusion
+	// can use .fnt files whose bitmap/SDF preview metadata Studio cannot parse.
+	// Add raw resource references first; parsed metadata below upgrades the labels.
+	for (const file of workspace.files) {
+		if (file.extension !== ".fnt")
+			continue;
+		const display = `${StripFontExtension(file.name)} (FNT resource)`;
+		AddOption(file.path, display);
+	}
+
 	for (const font of new Set(workspace.bitmapFonts.values())) {
 		const relative = NormalizeRelative(font.path);
 		const filename = relative.split("/").pop() ?? relative;
@@ -632,7 +739,7 @@ function BuildWorkspaceStyleOptions(workspace: ProjectWorkspaceModel | null, sou
 	const result: StyleResourceOption[] = [];
 	for (const styles of workspace.widgetStyles.values())
 		for (const style of styles)
-			result.push({ name: style.name, widgetType: style.widgetType, source, sourceLabel });
+			result.push({ name: style.name, widgetType: style.widgetType, source, sourceLabel, sourcePath: style.sourcePath, origin: "indexed-file" });
 	return result.sort((a, b) => a.widgetType.localeCompare(b.widgetType) || a.name.localeCompare(b.name));
 }
 
@@ -654,16 +761,49 @@ function BuildWorkspaceImageSetOptions(workspace: ProjectWorkspaceModel | null, 
 }
 
 export default function App() {
+	const [nativeConnection] = useState(() => new NativeConnection());
+	const nativeStatus = useSyncExternalStore(nativeConnection.subscribe, nativeConnection.getSnapshot);
+	useEffect(() => {
+		nativeConnection.start();
+		return () => nativeConnection.stop();
+	}, [nativeConnection]);
+	useEffect(() => {
+		function OnOutsidePointerDown(event: globalThis.PointerEvent) {
+			const target = event.target;
+			if (!(target instanceof Node) || !target.parentElement?.closest("details.toolbar-menu"))
+				CloseToolbarMenus();
+		}
+		function OnToolbarEscape(event: globalThis.KeyboardEvent) {
+			if (event.key !== "Escape")
+				return;
+			const openMenus = window.document.querySelectorAll("details.toolbar-menu[open]");
+			if (openMenus.length === 0)
+				return;
+			CloseToolbarMenus();
+			if (window.document.activeElement instanceof HTMLElement && window.document.activeElement.closest("details.toolbar-menu"))
+				window.document.activeElement.blur();
+		}
+		window.document.addEventListener("pointerdown", OnOutsidePointerDown);
+		window.document.addEventListener("keydown", OnToolbarEscape);
+		return () => {
+			window.document.removeEventListener("pointerdown", OnOutsidePointerDown);
+			window.document.removeEventListener("keydown", OnToolbarEscape);
+		};
+	}, []);
 	const parser = useMemo(() => new LayoutParser(), []);
 	const sourceAccessSupported = typeof window !== "undefined" && "showDirectoryPicker" in window && "showOpenFilePicker" in window;
 	const [source, setSource] = useState("");
 	const [sourceTab, setSourceTab] = useState<"source" | "problems">("source");
+	const [editorMode, setEditorMode] = useState<"design" | "code">("design");
+	const [pendingLayoutOutput, setPendingLayoutOutput] = useState<{ action: "save" | "download"; sourceSnapshot: string } | null>(null);
 	const [document, setDocument] = useState<LayoutDocument>(() => parser.Parse(""));
 	const [selected, setSelected] = useState<LayoutNode | null>(null);
 	const [selectedIds, setSelectedIds] = useState<string[]>([]);
 	const [copiedWidget, setCopiedWidget] = useState<{ type: string; name: string; block: string[] } | null>(null);
 	const [resolutionIndex, setResolutionIndex] = useState(0);
 	const [zoom, setZoom] = useState(DEFAULT_ZOOM);
+	const [initialFitRequest, setInitialFitRequest] = useState(0);
+	const lastAppliedFitRequestRef = useRef(0);
 	const [parseError, setParseError] = useState<string | null>(null);
 	const [debug, setDebug] = useState<CanvasDebugOptions>({ showBounds: false, showNames: false, showAnchors: false });
 	const [fileName, setFileName] = useState("Untitled.layout");
@@ -671,6 +811,33 @@ export default function App() {
 	const [project, setProject] = useState<ProjectWorkspaceModel | null>(null);
 	const [dependencyProjects, setDependencyProjects] = useState<ProjectWorkspaceModel[]>([]);
 	const [vanillaProject, setVanillaProject] = useState<ProjectWorkspaceModel | null>(null);
+	// The native service supplies vanilla style names even when no P:\gui folder was selected.
+	// Project/dependency workspaces still provide their own style definitions and previews.
+	const [nativeVanillaStyles, setNativeVanillaStyles] = useState<StyleResourceOption[]>([]);
+	useEffect(() => {
+		let cancelled = false;
+		void (async () => {
+			try {
+				const response = await fetch("http://127.0.0.1:48762/metadata/vanilla-styles", { cache: "no-store" });
+				if (!response.ok)
+					throw new Error(`HTTP ${response.status}`);
+				const catalog = await response.json() as { styles?: Array<{ name: string; widgetType: string }> };
+				if (!Array.isArray(catalog.styles))
+					throw new Error("Missing native vanilla style entries");
+				const styles = catalog.styles.filter((style) => typeof style.name === "string" && typeof style.widgetType === "string")
+					.map((style): StyleResourceOption => ({ name: style.name, widgetType: style.widgetType, source: "vanilla", origin: "native-catalog" }));
+				if (!cancelled)
+					setNativeVanillaStyles(styles);
+			} catch (error) {
+				if (!cancelled) {
+					setNativeVanillaStyles([]);
+					console.warn("[NIH Layout Studio] Native vanilla style catalog unavailable; load Vanilla GUI manually or start the native service.", error);
+				}
+			}
+		})();
+		return () => { cancelled = true; };
+	}, [project, dependencyProjects, vanillaProject]);
+	const nativeResourceNamespaces = useMemo(() => GetNativeResourceNamespaces(project, dependencyProjects), [project, dependencyProjects]);
 	const fontOptions = useMemo(() => {
 		const result = BuildWorkspaceFontOptions(project, "project");
 		const seen = new Set(result.map((option) => option.value.toLowerCase()));
@@ -718,12 +885,12 @@ export default function App() {
 				if (!seen.has(key)) { result.push(option); seen.add(key); }
 			}
 		}
-		for (const option of BuildWorkspaceStyleOptions(vanillaProject, "vanilla")) {
+		for (const option of [...BuildWorkspaceStyleOptions(vanillaProject, "vanilla"), ...nativeVanillaStyles]) {
 			const key = `${option.widgetType.toLowerCase()}::${option.name.toLowerCase()}`;
 			if (!seen.has(key)) { result.push(option); seen.add(key); }
 		}
 		return result;
-	}, [project, dependencyProjects, vanillaProject]);
+	}, [project, dependencyProjects, vanillaProject, nativeVanillaStyles]);
 	const [dependencyLoading, setDependencyLoading] = useState(false);
 	const [textureToolOpen, setTextureToolOpen] = useState(false);
 	const [textureToolFile, setTextureToolFile] = useState<File | null>(null);
@@ -756,12 +923,14 @@ export default function App() {
 	const [leftWidth, setLeftWidth] = useState(DEFAULT_LEFT_WIDTH);
 	const [rightWidth, setRightWidth] = useState(DEFAULT_RIGHT_WIDTH);
 	const [projectHeight, setProjectHeight] = useState(DEFAULT_PROJECT_HEIGHT);
+	const [leftPanelTab, setLeftPanelTab] = useState<"hierarchy" | "project">("hierarchy");
 	const [sourceHeight, setSourceHeight] = useState(DEFAULT_SOURCE_HEIGHT);
 	const [undoStack, setUndoStack] = useState<LayoutDocument[]>([]);
 	const [redoStack, setRedoStack] = useState<LayoutDocument[]>([]);
 	const [sourcePreserving, setSourcePreserving] = useState(true);
 	const [dirty, setDirty] = useState(false);
 	const [localSourceMode, setLocalSourceMode] = useState(false);
+	const [partialProjectMode, setPartialProjectMode] = useState(false);
 	const [workspaceStarted, setWorkspaceStarted] = useState(false);
 	const savedSourceRef = useRef("");
 	const currentFileHandleRef = useRef<any>(null);
@@ -774,6 +943,19 @@ export default function App() {
 	const dependencyProjectsRef = useRef<ProjectWorkspaceModel[]>([]);
 	const previewRef = useRef<HTMLDivElement>(null);
 	const resolution = resolutions[resolutionIndex];
+
+	// Share one read-only SOURCE parse between native compatibility and formatting.
+	// The Canvas document can be stale while SOURCE text is edited directly.
+	const liveSourceDocument = useMemo(() => {
+		try { return parser.Parse(source); }
+		catch { return null; }
+	}, [source, parser]);
+	const nativeCompatibilityWarnings = useMemo(() => {
+		if (!liveSourceDocument)
+			return [];
+		return InspectNativePropertyCompatibility(liveSourceDocument.roots)
+			.filter((finding) => finding.severity === "warning");
+	}, [liveSourceDocument]);
 
 	useEffect(() => () => DisposeProjectWorkspace(project), [project]);
 	useEffect(() => () => DisposeProjectWorkspace(vanillaProject), [vanillaProject]);
@@ -788,11 +970,18 @@ export default function App() {
 
 	useEffect(() => {
 		function OnKeyDown(event: KeyboardEvent) {
+			if (pendingLayoutOutput)
+				return;
+			// Save must work even when the user is editing the SOURCE textarea.
+			if (event.ctrlKey && event.key.toLowerCase() === "s") {
+				event.preventDefault();
+				RequestLayoutOutput("save");
+				return;
+			}
 			const target = event.target as HTMLElement | null;
 			if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT"))
 				return;
-			if (event.ctrlKey && event.key.toLowerCase() === "s") { event.preventDefault(); void SaveCurrent(); }
-			else if (event.ctrlKey && event.key.toLowerCase() === "z") { event.preventDefault(); Undo(); }
+			if (event.ctrlKey && event.key.toLowerCase() === "z") { event.preventDefault(); Undo(); }
 			else if (event.ctrlKey && event.key.toLowerCase() === "y") { event.preventDefault(); Redo(); }
 			else if (event.ctrlKey && event.key.toLowerCase() === "c" && selected) { event.preventDefault(); CopySelected(); }
 			else if (event.ctrlKey && event.key.toLowerCase() === "v" && selected && copiedWidget) { event.preventDefault(); PasteWidgetAsSibling(); }
@@ -805,7 +994,7 @@ export default function App() {
 		}
 		window.addEventListener("keydown", OnKeyDown);
 		return () => window.removeEventListener("keydown", OnKeyDown);
-	}, [undoStack, redoStack, selected, selectedIds, document, source, dirty, localSourceMode, copiedWidget]);
+	}, [undoStack, redoStack, selected, selectedIds, document, source, dirty, localSourceMode, copiedWidget, pendingLayoutOutput, nativeCompatibilityWarnings]);
 
 	function ParseSource(nextSource = source) {
 		try {
@@ -844,6 +1033,7 @@ export default function App() {
 
 	async function OpenFile(file: File, projectPath: string | null = null, fileHandle: any = null) {
 		const text = await file.text();
+		setInitialFitRequest((current) => current + 1);
 		setWorkspaceStarted(true);
 		setFileName(file.name);
 		setActiveProjectPath(projectPath);
@@ -859,6 +1049,7 @@ export default function App() {
 	async function OpenProjectFiles(files: File[]) {
 		if (files.length === 0)
 			return;
+		setPartialProjectMode(false);
 		projectFileHandlesRef.current = new Map();
 		projectDirectoryHandleRef.current = null;
 		currentFileHandleRef.current = null;
@@ -1071,9 +1262,11 @@ export default function App() {
 	}
 
 	const layoutProblems = useMemo<LayoutProblem[]>(() => {
-		try { return parser.AnalyzeFormatting(source); }
+		if (!liveSourceDocument)
+			return [{ type: "parse", severity: "error", line: 1, message: "Layout could not be analyzed." }];
+		try { return parser.AnalyzeFormatting(source, liveSourceDocument); }
 		catch { return [{ type: "parse", severity: "error", line: 1, message: "Layout could not be analyzed." }]; }
-	}, [source]);
+	}, [source, parser, liveSourceDocument]);
 
 	function NormalizeProblem(problem: LayoutProblem) {
 		if (!problem.canNormalize) return;
@@ -1323,7 +1516,16 @@ export default function App() {
 		const target = FindNodeById(document.roots, targetId);
 		if (!moving || !target || ContainsNode(moving, targetId))
 			return;
-		CommitStructuralEdit(PatchReparentNode(source, moving, target, parser), moving.type, moving.name);
+		if (FindNodesByTypeAndName(document.roots, moving.type, moving.name).length !== 1) {
+			setParseError("Move to Parent was not applied: the selected widget has an ambiguous source identity.");
+			return;
+		}
+		const nextSource = PatchReparentNode(source, moving, target, parser);
+		if (nextSource === source) {
+			setParseError("Move to Parent was not applied: the destination could not be uniquely resolved. No layout changes were made.");
+			return;
+		}
+		CommitStructuralEdit(nextSource, moving.type, moving.name);
 	}
 
 	function MoveNode(nodeId: string, direction: -1 | 1) {
@@ -1340,30 +1542,88 @@ export default function App() {
 		CommitStructuralEdit(PatchSwapSiblingNodes(source, node, siblings[otherIndex]), node.type, node.name);
 	}
 
-	async function CollectDirectoryFiles(directoryHandle: any, rootName: string) {
+	async function CollectDirectoryFiles(directoryHandle: any, rootName: string, dependencyMode = false, recoverProjectRoot = false) {
 		const files: File[] = [];
 		const handles = new Map<string, any>();
+		const skipped: string[] = [];
+		// These are development/tool directories, not DayZ resource namespaces.
+		// Apply this filter only to dependency imports; project refresh remains strict.
+		const toolingDirectories = new Set([".git", "node_modules", ".vs", ".vscode", ".idea", ".venv", "__pycache__"]);
 
 		async function Walk(handle: any, prefix: string) {
-			for await (const [name, entry] of handle.entries()) {
-				const relative = prefix ? `${prefix}/${name}` : name;
-				if (entry.kind === "directory") {
-					await Walk(entry, relative);
-					continue;
+			try {
+				for await (const [name, entry] of handle.entries()) {
+					const relative = prefix ? `${prefix}/${name}` : name;
+					if (entry.kind === "directory") {
+						if (dependencyMode && toolingDirectories.has(name.toLowerCase()))
+							continue;
+						await Walk(entry, relative);
+						continue;
+					}
+					try {
+						const file = await entry.getFile();
+						Object.defineProperty(file, "webkitRelativePath", { value: `${rootName}/${relative}`, configurable: true });
+						files.push(file);
+						handles.set(relative.toLowerCase(), entry);
+						if (dependencyMode && files.length % 250 === 0)
+							console.log("[NIH Layout Studio][DependencyImport] stage=collecting", { files: files.length, latest: relative });
+					} catch (error) {
+						if (!dependencyMode)
+							throw error;
+						skipped.push(`${relative}: ${error instanceof Error ? error.message : String(error)}`);
+					}
 				}
-				const file = await entry.getFile();
-				try {
-					Object.defineProperty(file, "webkitRelativePath", { value: `${rootName}/${relative}` });
-				} catch {
-					// BuildProjectWorkspace can still index the basename if a browser forbids the synthetic relative path.
+			} catch (error) {
+				if (!dependencyMode && !(recoverProjectRoot && prefix === "" && (error as DOMException)?.name === "NotFoundError"))
+					throw error;
+				const detail = `${prefix || rootName}/: ${error instanceof Error ? error.message : String(error)}`;
+				skipped.push(detail);
+				// Chromium can throw NotFoundError while enumerating an NTFS root that
+				// contains an inaccessible/broken entry, even though direct child
+				// directory handles remain readable. Recover standard DayZ resource
+				// folders, but explicitly report that the scan was incomplete.
+				if (prefix === "" && (error as DOMException)?.name === "NotFoundError") {
+					const knownResourceDirs = ["GUI", "Scripts", "Data", "Config", "Configs", "Assets", "Textures", "Models", "Sounds", "Animations", "Localization", "Language", "Materials", "UI"];
+					const recovered: string[] = [];
+					for (const name of knownResourceDirs) {
+						try {
+							// create:false is essential: never modify the user's mod tree.
+							const child = await handle.getDirectoryHandle(name, { create: false });
+							const before = files.length;
+							await Walk(child, name);
+							if (files.length > before)
+								recovered.push(`${name}: ${files.length - before} files`);
+						} catch (childError) {
+							if ((childError as DOMException)?.name !== "NotFoundError")
+								skipped.push(`${name}/: ${childError instanceof Error ? childError.message : String(childError)}`);
+						}
+					}
+					// Root enumeration may fail even though each known entry is directly accessible.
+					// Recover known root metadata files without creating or modifying anything.
+					if (recoverProjectRoot) {
+						const knownRootFiles = ["$PBOPREFIX$", "config.cpp", "mod.cpp", "meta.cpp", "description.ext", "README.md", "AGENTS.md"];
+						for (const name of knownRootFiles) {
+							try {
+								const fileHandle = await handle.getFileHandle(name, { create: false });
+								const file = await fileHandle.getFile();
+								Object.defineProperty(file, "webkitRelativePath", { value: `${rootName}/${name}`, configurable: true });
+								files.push(file);
+								handles.set(name.toLowerCase(), fileHandle);
+							} catch (fileError) {
+								if ((fileError as DOMException)?.name !== "NotFoundError")
+									skipped.push(`${name}: ${fileError instanceof Error ? fileError.message : String(fileError)}`);
+							}
+						}
+					}
+					console.warn("[NIH Layout Studio][DependencyImport] stage=partial-root-recovery", {
+						root: rootName, reason: detail, recovered, warning: "Root enumeration failed. Only known directly accessible resource directories were scanned; additional files may be missing."
+					});
 				}
-				files.push(file);
-				handles.set(relative.toLowerCase(), entry);
 			}
 		}
 
 		await Walk(directoryHandle, "");
-		return { files, handles };
+		return { files, handles, skipped, partialRoot: skipped.length > 0 };
 	}
 
 	async function OpenLocalProject() {
@@ -1376,16 +1636,27 @@ export default function App() {
 			const directoryHandle = await picker({ mode: "readwrite" });
 			setTextureProgress((previous) => ({ ...previous, project: null }));
 			setProjectLoading(true);
-			const collected = await CollectDirectoryFiles(directoryHandle, directoryHandle.name || "Project");
+			const collected = await CollectDirectoryFiles(directoryHandle, directoryHandle.name || "Project", false, true);
+			if (collected.files.length === 0)
+				throw new Error(`No accessible project files found under ${directoryHandle.name}.`);
 			const nextProject = await BuildProjectWorkspace(collected.files, TrackTextures("project"));
+			// Root enumeration has not been verified complete. Existing, directly
+			// recovered layout handles can be saved, but project-wide file creation
+			// and index refresh must not write against an incomplete root.
 			projectFileHandlesRef.current = collected.handles;
-			projectDirectoryHandleRef.current = directoryHandle;
+			projectDirectoryHandleRef.current = collected.partialRoot ? null : directoryHandle;
+			setPartialProjectMode(collected.partialRoot);
 			setProject(nextProject);
 			setWorkspaceStarted(true);
-			setLocalSourceMode(true);
+			setLocalSourceMode(!collected.partialRoot);
 			const firstLayout = nextProject.files.find((file) => file.extension === ".layout");
 			if (firstLayout)
 				await OpenFile(firstLayout.file, firstLayout.path, collected.handles.get(firstLayout.path.toLowerCase()) ?? null);
+			if (collected.partialRoot) {
+				const warning = `PARTIAL PROJECT ROOT: ${nextProject.files.length} accessible files recovered; ${collected.skipped.length} enumeration warning(s). Individual recovered layouts may be saved; project-wide writes are disabled.`;
+				console.warn("[NIH Layout Studio][ProjectImport] stage=partial-root-committed", { root: directoryHandle.name, files: nextProject.files.length, skipped: collected.skipped, warning });
+				setParseError(warning);
+			}
 		} catch (error) {
 			if ((error as DOMException)?.name !== "AbortError")
 				setParseError(error instanceof Error ? error.message : String(error));
@@ -1394,7 +1665,28 @@ export default function App() {
 		}
 	}
 
+	function ReorderSiblingNode(movingId: string, targetId: string, placement: "before" | "after") {
+		if (movingId === targetId)
+			return;
+		const moving = FindNodeById(document.roots, movingId);
+		const target = FindNodeById(document.roots, targetId);
+		if (!moving || !target)
+			return;
+		const movingSiblings = FindParentArray(document.roots, movingId);
+		const targetSiblings = FindParentArray(document.roots, targetId);
+		if (!movingSiblings || movingSiblings !== targetSiblings) {
+			setParseError("Reorder only applies to siblings. Drop in the middle of another widget to reparent instead.");
+			return;
+		}
+		const sourceAfter = PatchReorderSiblingNode(source, moving, target, placement);
+		if (sourceAfter === source)
+			return;
+		CommitStructuralEdit(sourceAfter, moving.type, moving.name);
+	}
+
 	function StartBlankLayout() {
+		setPartialProjectMode(false);
+		setInitialFitRequest((current) => current + 1);
 		setProject(null);
 		projectFileHandlesRef.current = new Map();
 		projectDirectoryHandleRef.current = null;
@@ -1411,6 +1703,8 @@ export default function App() {
 	}
 
 	function LoadSampleLayout() {
+		setPartialProjectMode(false);
+		setInitialFitRequest((current) => current + 1);
 		setProject(null);
 		projectFileHandlesRef.current = new Map();
 		projectDirectoryHandleRef.current = null;
@@ -1557,6 +1851,7 @@ export default function App() {
 	}
 
 	async function OpenLocalDependencyMod() {
+		console.log("[NIH Layout Studio][DependencyImport] stage=clicked");
 		const picker = (window as any).showDirectoryPicker;
 		if (!picker) {
 			setParseError("Dependency source mode requires a Chromium browser with the File System Access API. Use Dependency Mod (Upload) instead.");
@@ -1565,14 +1860,37 @@ export default function App() {
 		try {
 			setTextureProgress((previous) => ({ ...previous, dependency: null }));
 			setDependencyLoading(true);
+			console.log("[NIH Layout Studio][DependencyImport] stage=picker-open");
 			const directoryHandle = await picker({ mode: "read", id: "nih-layout-studio-dependency-mod" });
-			const collected = await CollectDirectoryFiles(directoryHandle, directoryHandle.name || "Dependency");
+			console.log("[NIH Layout Studio][DependencyImport] stage=folder-selected", { root: directoryHandle.name });
+			const collected = await CollectDirectoryFiles(directoryHandle, directoryHandle.name || "Dependency", true);
+			console.log("[NIH Layout Studio][DependencyImport] stage=collection-complete", { root: directoryHandle.name, files: collected.files.length, skipped: collected.skipped.length });
+			if (collected.files.length === 0)
+				throw new Error(`No accessible files found under ${directoryHandle.name}. Select the mod root containing its resource folders.`);
+			const fontPaths = collected.files.filter((file) => file.name.toLowerCase().endsWith(".fnt"))
+				.map((file) => file.webkitRelativePath);
+			console.info("[NIH Layout Studio] Dependency root resource inventory", {
+				root: directoryHandle.name,
+				fileCount: collected.files.length,
+				fontCount: fontPaths.length,
+				fontPaths,
+				skipped: collected.skipped
+			});
+			if (collected.skipped.length > 0)
+				console.warn(`[NIH Layout Studio] Dependency ${directoryHandle.name}: ${collected.skipped.length} unreadable entries skipped`, collected.skipped);
+			console.log("[NIH Layout Studio][DependencyImport] stage=workspace-build-start", { fileCount: collected.files.length });
 			const nextDependency = await BuildProjectWorkspace(collected.files, TrackTextures("dependency"));
+			console.log("[NIH Layout Studio][DependencyImport] stage=workspace-build-complete", { root: nextDependency.name, files: nextDependency.files.length, fonts: nextDependency.files.filter((file) => file.extension === ".fnt").length });
 			setDependencyProjects((current) => [...current, nextDependency]);
 			setParseError(null);
+			console.log("[NIH Layout Studio][DependencyImport] stage=committed");
 		} catch (error) {
-			if ((error as DOMException)?.name !== "AbortError")
+			if ((error as DOMException)?.name !== "AbortError") {
+				console.error("[NIH Layout Studio][DependencyImport] stage=failed", error);
 				setParseError(error instanceof Error ? error.message : String(error));
+			} else {
+				console.log("[NIH Layout Studio][DependencyImport] stage=cancelled");
+			}
 		} finally {
 			setDependencyLoading(false);
 		}
@@ -1622,6 +1940,33 @@ export default function App() {
 			if ((error as DOMException)?.name !== "AbortError")
 				setParseError(error instanceof Error ? error.message : String(error));
 		}
+	}
+
+	function RequestLayoutOutput(action: "save" | "download") {
+		if (nativeCompatibilityWarnings.length > 0) {
+			setPendingLayoutOutput({ action, sourceSnapshot: source });
+			return;
+		}
+		if (action === "save")
+			void SaveCurrent();
+		else
+			DownloadLayout();
+	}
+
+	function ContinueLayoutOutput() {
+		const pending = pendingLayoutOutput;
+		setPendingLayoutOutput(null);
+		if (!pending)
+			return;
+		// Never allow an earlier review to authorize a subsequently edited file.
+		if (source !== pending.sourceSnapshot) {
+			RequestLayoutOutput(pending.action);
+			return;
+		}
+		if (pending.action === "save")
+			void SaveCurrent();
+		else
+			DownloadLayout();
 	}
 
 	async function SaveCurrent() {
@@ -1727,7 +2072,7 @@ export default function App() {
 
 	function FitPreview() {
 		const viewport = previewRef.current;
-		if (!viewport)
+		if (!viewport || viewport.clientWidth <= 0 || viewport.clientHeight <= 0)
 			return;
 		const horizontalPadding = 36;
 		const verticalPadding = 36;
@@ -1741,6 +2086,24 @@ export default function App() {
 			viewport.scrollTop = Math.max(0, (resolution.height * clamped - viewport.clientHeight) / 2);
 		});
 	}
+
+	// Fit each newly opened document once, after Design becomes measurable.
+	// Never reset zoom on source edits, preview captures, or Design/Code switching.
+	useEffect(() => {
+		if (!workspaceStarted || editorMode !== "design" || initialFitRequest === 0 || lastAppliedFitRequestRef.current === initialFitRequest)
+			return;
+		let cancelled = false;
+		const frame = requestAnimationFrame(() => {
+			if (cancelled)
+				return;
+			const viewport = previewRef.current;
+			if (!viewport || viewport.clientWidth <= 0 || viewport.clientHeight <= 0)
+				return;
+			FitPreview();
+			lastAppliedFitRequestRef.current = initialFitRequest;
+		});
+		return () => { cancelled = true; cancelAnimationFrame(frame); };
+	}, [initialFitRequest, editorMode, workspaceStarted]);
 
 	const activeLoadKind = projectLoading ? "project" : dependencyLoading ? "dependency" : vanillaLoading ? "vanilla" : null;
 	const activeTextureProgress = activeLoadKind ? textureProgress[activeLoadKind] : null;
@@ -1758,16 +2121,23 @@ export default function App() {
 					<span>{activeLoadMessage}</span>
 				</div>
 			)}
-			<header className="toolbar">
-				<div className="brand"><strong>NIH</strong> Layout Studio <span>{appVersion}</span></div>
-				<span className="workspace-mode">{project ? (localSourceMode ? "PROJECT SOURCE" : "PROJECT UPLOAD") : (localSourceMode ? "LOCAL SOURCE" : "STANDALONE")}</span>
+			<header className="nih-titlebar" aria-label="Application title">
+				<div className="nih-titlebar-brand"><span className="nih-brand-mark">NIH</span><strong>Layout Studio</strong><span className="nih-app-version">{appVersion}</span></div>
+				<div className="nih-titlebar-document" title={activeProjectPath ?? fileName}>
+					{project?.name ? <><span>{project.name}</span><span className="nih-path-divider">/</span></> : null}
+					<strong>{fileName}</strong>{dirty && <span className="nih-unsaved-dot" title="Unsaved changes">●</span>}
+				</div>
+				<div className="nih-titlebar-mode" data-native-status={nativeStatus.phase} role="status" aria-live="polite" aria-atomic="true" title={nativeStatus.message}>Native · {nativeStatus.phase.charAt(0).toUpperCase() + nativeStatus.phase.slice(1)}<span className="native-connection-detail">{nativeStatus.message}</span></div>
+			</header>
+			<header className="toolbar" aria-label="Editor actions">
+				<span className="workspace-mode" title={partialProjectMode ? "Partial root import: only individually recovered source files can be saved; project-wide writes are disabled." : undefined}>{partialProjectMode ? "PROJECT PARTIAL" : project ? (localSourceMode ? "PROJECT SOURCE" : "PROJECT UPLOAD") : (localSourceMode ? "LOCAL SOURCE" : "STANDALONE")}</span>
 				<span className={`source-mode ${sourcePreserving ? "aware" : "canonical"}`}>{sourcePreserving ? "SOURCE-AWARE" : "CANONICAL"}</span>
 				{dirty && <span className="dirty-indicator">UNSAVED</span>}
 				{dependencyProjects.length > 0 && <span className="dependency-indicator" title={dependencyProjects.map((dependency, index) => `${index + 1}. ${dependency.name}`).join("\n")}>DEPS {dependencyProjects.length}</span>}
 				{vanillaProject && <span className="vanilla-indicator">VANILLA P:\gui</span>}
 				<span className="local-processing-indicator" title="Project, dependency, vanilla GUI, layout, image, font, imageset, and EDDS files are processed locally in your browser. NIH Layout Studio does not upload your selected files to a server.">LOCAL PROCESSING</span>
 
-				<details className="toolbar-menu">
+				<details className="toolbar-menu" onToggle={OnToolbarMenuToggle}>
 					<summary>File ▾</summary>
 					<div className="toolbar-menu-popover">
 						<div className="toolbar-menu-label">Open</div>
@@ -1787,8 +2157,8 @@ export default function App() {
 						<button onClick={() => { CloseToolbarMenus(); void OpenLocalVanillaGui(); }} disabled={vanillaLoading || !!vanillaProject || !sourceAccessSupported} title={!sourceAccessSupported ? "Source mode requires the File System Access API. Use Upload mode in this browser." : undefined}>Vanilla GUI (Source)…<span className="menu-shortcut">P:\gui</span></button>
 						{vanillaProject && <button onClick={() => { CloseToolbarMenus(); setVanillaProject(null); }}>Unload Vanilla GUI</button>}
 						<div className="toolbar-menu-separator" />
-						<button onClick={() => { CloseToolbarMenus(); void SaveCurrent(); }} disabled={!dirty}>{localSourceMode ? "Save" : "Export"}<span className="menu-shortcut">Ctrl+S</span></button>
-						<button onClick={() => { CloseToolbarMenus(); DownloadLayout(); }}>Export As…</button>
+						<button onClick={() => { CloseToolbarMenus(); RequestLayoutOutput("save"); }} disabled={!dirty}>{localSourceMode ? "Save" : "Export"}<span className="menu-shortcut">Ctrl+S</span></button>
+						<button onClick={() => { CloseToolbarMenus(); RequestLayoutOutput("download"); }}>Export As…</button>
 					</div>
 				</details>
 				<input
@@ -1803,7 +2173,7 @@ export default function App() {
 				<input ref={dependencyFolderRef} type="file" multiple hidden {...({ webkitdirectory: "", directory: "" } as Record<string, string>)} onChange={(event) => void OpenDependencyFiles(Array.from(event.target.files ?? []))} />
 				<input ref={vanillaFolderRef} type="file" multiple hidden {...({ webkitdirectory: "", directory: "" } as Record<string, string>)} onChange={(event) => void OpenVanillaFiles(Array.from(event.target.files ?? []))} />
 
-				<details className="toolbar-menu">
+				<details className="toolbar-menu" onToggle={OnToolbarMenuToggle}>
 					<summary>Tools ▾</summary>
 					<div className="toolbar-menu-popover">
 						<div className="toolbar-menu-label">Texture tools</div>
@@ -1814,7 +2184,7 @@ export default function App() {
 
 				<button className="toolbar-action" onClick={() => void RefreshSource()}>{localSourceMode ? "Reload / Refresh" : "Parse / Refresh"}</button>
 
-				<details className="toolbar-menu">
+				<details className="toolbar-menu" onToggle={OnToolbarMenuToggle}>
 					<summary>Edit ▾</summary>
 					<div className="toolbar-menu-popover">
 						<button disabled={undoStack.length === 0} onClick={() => { CloseToolbarMenus(); Undo(); }}>Undo<span className="menu-shortcut">Ctrl+Z</span></button>
@@ -1840,7 +2210,7 @@ export default function App() {
 					</div>
 				</details>
 
-				<details className="toolbar-menu add-widget-menu">
+				<details className="toolbar-menu add-widget-menu" onToggle={OnToolbarMenuToggle}>
 					<summary>Add Widget ▾</summary>
 					<div className="toolbar-menu-popover widget-palette">
 						<div className="toolbar-menu-label">{selected ? `Add child to ${selected.name}` : "Add root widget"}</div>
@@ -1851,7 +2221,7 @@ export default function App() {
 						{advancedWidgetTemplates.map((template) => <button key={template.type} onClick={() => { CloseToolbarMenus(); AddWidget(template); }}>{template.label}<span className="widget-palette-type">{template.type.replace(/Class$/, "")}</span></button>)}
 					</div>
 				</details>
-				<details className="toolbar-menu">
+				<details className="toolbar-menu" onToggle={OnToolbarMenuToggle}>
 					<summary>View ▾</summary>
 					<div className="toolbar-menu-popover view-menu">
 						<label><input type="checkbox" checked={debug.showBounds} onChange={() => ToggleDebug("showBounds")} /> Widget Bounds</label>
@@ -1870,27 +2240,33 @@ export default function App() {
 			</header>
 
 			<main className="workspace" style={{ gridTemplateColumns: `${leftWidth}px 5px minmax(420px, 1fr) 5px ${rightWidth}px` }}>
-				<aside className="left-column" style={{ gridTemplateRows: `minmax(120px, ${projectHeight}px) 5px minmax(160px, 1fr)` }}>
-					<section className="left-panel project-panel">
-						<div className="panel-title split-title">
-							<span>PROJECT</span>
-							{project && <span>{project.files.length} files · {project.imageSets.size} imagesets · {project.fontFamilies.size + new Set(project.bitmapFonts.values()).size} fonts · {project.widgetStyles.size} style widget types · {project.eddsDecoded.size} EDDS decoded{project.eddsFailed.size ? ` · ${project.eddsFailed.size} EDDS unsupported` : ""}{dependencyProjects.length ? ` · Dependencies: ${dependencyProjects.length}` : ""}{vanillaProject ? ` · Vanilla: ${vanillaProject.imageSets.size} sets / ${vanillaProject.fontFamilies.size + new Set(vanillaProject.bitmapFonts.values()).size} fonts` : ""}</span>}
-						</div>
-						<div className="left-panel-scroll"><ProjectPanel project={project} activePath={activeProjectPath} onOpenFile={(file) => void OpenProjectFile(file)} onConvertTexture={(file) => OpenTextureTool(file.file, file.path)} /></div>
-					</section>
-					<div className="left-divider panel-resizer horizontal-resizer" title="Drag to resize Project / Hierarchy" onPointerDown={(event) => BeginResize("project", event)} onDoubleClick={() => setProjectHeight(DEFAULT_PROJECT_HEIGHT)} />
-					<section className="left-panel hierarchy-panel">
-						<div className="panel-title split-title"><span>HIERARCHY</span><span>{fileName}</span></div>
-						<div className="left-panel-scroll hierarchy-scroll">
-							<WidgetTree nodes={document.roots} selected={selected} selectedIds={selectedIds} onSelect={SelectNode} onReparent={ReparentNode} onMove={MoveNode} onCopy={(node) => { SelectNode(node); CopySelected(node); }} onPasteChild={(node) => { SelectNode(node); PasteWidgetAsChild(node); }} onDuplicate={(node) => DuplicateSelected(node)} onDelete={(node) => DeleteSelected(node)} />
-							<RenderStatus nodes={document.roots} />
-						</div>
-					</section>
+				<aside className="left-column" style={{ gridTemplateRows: "auto minmax(0, 1fr)", minHeight: 0, minWidth: 0 }}>
+					<div role="tablist" aria-label="Left sidebar" style={{ display: "flex", borderBottom: "1px solid #39444c", minWidth: 0, background: "#151b1f" }}>
+						<button role="tab" aria-selected={leftPanelTab === "hierarchy"} onClick={() => setLeftPanelTab("hierarchy")} style={{ flex: 1, minWidth: 0, padding: "10px 4px", border: 0, borderBottom: leftPanelTab === "hierarchy" ? "2px solid #79b2d7" : "2px solid transparent", background: "transparent", color: leftPanelTab === "hierarchy" ? "#eef6ff" : "#9ca9b4", cursor: "pointer" }}>HIERARCHY</button>
+						<button role="tab" aria-selected={leftPanelTab === "project"} onClick={() => setLeftPanelTab("project")} style={{ flex: 1, minWidth: 0, padding: "10px 4px", border: 0, borderBottom: leftPanelTab === "project" ? "2px solid #79b2d7" : "2px solid transparent", background: "transparent", color: leftPanelTab === "project" ? "#eef6ff" : "#9ca9b4", cursor: "pointer" }}>PROJECT</button>
+					</div>
+					{leftPanelTab === "project" ? (
+						<section className="left-panel project-panel" role="tabpanel" style={{ minHeight: 0, minWidth: 0 }}>
+							<div className="panel-title split-title">
+								<span>PROJECT</span>
+								{project && <span>{project.files.length} files · {project.imageSets.size} imagesets · {project.fontFamilies.size + new Set(project.bitmapFonts.values()).size} fonts · {project.widgetStyles.size} style widget types · {project.eddsDecoded.size} EDDS decoded{project.eddsFailed.size ? ` · ${project.eddsFailed.size} EDDS unsupported` : ""}{dependencyProjects.length ? ` · Dependencies: ${dependencyProjects.length}` : ""}{vanillaProject ? ` · Vanilla: ${vanillaProject.imageSets.size} sets / ${vanillaProject.fontFamilies.size + new Set(vanillaProject.bitmapFonts.values()).size} fonts` : ""}</span>}
+							</div>
+							<div className="left-panel-scroll"><ProjectPanel project={project} activePath={activeProjectPath} onOpenFile={(file) => void OpenProjectFile(file)} onConvertTexture={(file) => OpenTextureTool(file.file, file.path)} /></div>
+						</section>
+					) : (
+						<section className="left-panel hierarchy-panel" role="tabpanel" style={{ minHeight: 0, minWidth: 0 }}>
+							<div className="panel-title split-title"><span>HIERARCHY</span><span>{fileName}</span></div>
+							<div className="left-panel-scroll hierarchy-scroll">
+								<WidgetTree nodes={document.roots} selected={selected} selectedIds={selectedIds} onSelect={SelectNode} onReparent={ReparentNode} onReorder={ReorderSiblingNode} onMove={MoveNode} onGetParentOptions={(node) => GetReparentTargets(document.roots, node).map((target) => ({ id: target.id, label: (GetWidgetHierarchyPath(document.roots, target.id) ?? [GetWidgetDisplayName(target)]).join(" › "), type: target.type }))} onCopy={(node) => { SelectNode(node); CopySelected(node); }} onPasteChild={(node) => { SelectNode(node); PasteWidgetAsChild(node); }} onDuplicate={(node) => DuplicateSelected(node)} onDelete={(node) => DeleteSelected(node)} />
+								<RenderStatus nodes={document.roots} />
+							</div>
+						</section>
+					)}
 				</aside>
 
 				<div className="workspace-resizer vertical-resizer" title="Drag to resize Project / Hierarchy panels" onPointerDown={(event) => BeginResize("left", event)} onDoubleClick={() => setLeftWidth(DEFAULT_LEFT_WIDTH)} />
 
-				<section className="center-column" style={{ gridTemplateRows: workspaceStarted ? `34px minmax(180px, 1fr) 5px ${sourceHeight}px` : "minmax(0, 1fr)" }}>
+				<section className="center-column" style={{ gridTemplateRows: workspaceStarted ? "36px 34px minmax(0, 1fr)" : "minmax(0, 1fr)" }}>
 					{!workspaceStarted ? (
 						<div className="welcome-screen">
 							<div className="welcome-card">
@@ -1932,10 +2308,19 @@ export default function App() {
 							</div>
 						</div>
 					) : (<>
-
+					<div className="nih-document-strip" aria-label="Open layout">
+						<div className="nih-document-tab" aria-current="page" title={activeProjectPath ?? fileName}>
+							<span className="nih-file-indicator" aria-hidden="true" />
+							<span className="nih-document-filename">{fileName}</span>
+							{dirty && <span className="nih-unsaved-dot" title="Unsaved changes">●</span>}
+						</div>
+					</div>
 					<div className="preview-header">
-						<span>PREVIEW</span>
-						<div className="preview-controls">
+						<div role="tablist" aria-label="Editor view" style={{ display: "flex", gap: 4, alignItems: "center" }}>
+							<button role="tab" aria-selected={editorMode === "design"} onClick={() => setEditorMode("design")} style={{ fontWeight: editorMode === "design" ? 700 : 400 }}>DESIGN</button>
+							<button role="tab" aria-selected={editorMode === "code"} onClick={() => setEditorMode("code")} style={{ fontWeight: editorMode === "code" ? 700 : 400 }}>CODE</button>
+						</div>
+						<div className="preview-controls" style={{ display: editorMode === "design" ? undefined : "none" }}>
 							<span>{resolution.label}</span>
 							<span className="preview-hint">Wheel to zoom</span>
 							<button className="zoom-button" title="Zoom out" onClick={() => SetZoomAtPoint(zoom / 1.15)}>−</button>
@@ -1944,32 +2329,40 @@ export default function App() {
 							<button className="fit-button" title="Fit layout to preview" onClick={FitPreview}>Fit</button>
 						</div>
 					</div>
-					<div ref={previewRef} className="preview-viewport" onWheel={HandlePreviewWheel}>
+					<div ref={previewRef} className="preview-viewport" style={{ display: editorMode === "design" ? undefined : "none", minHeight: 0 }} onWheel={HandlePreviewWheel}>
 						<div className="canvas-stage" style={{ width: resolution.width * zoom, height: resolution.height * zoom }}>
 							<div className="scaled-canvas" style={{ width: resolution.width, height: resolution.height, transform: `scale(${zoom})` }}>
-								<Canvas nodes={document.roots} selected={selected} selectedIds={selectedIds} onSelect={SelectNode} onGeometryChange={ChangeGeometry} width={resolution.width} height={resolution.height} zoom={zoom} debug={debug} project={project} dependencyProjects={dependencyProjects} vanillaProject={vanillaProject} snapEnabled={snapEnabled} snapSize={snapSize} showGrid={showGrid} onContextMenu={(node, x, y) => setContextMenu({ nodeId: node.id, x, y })} />
+								<NativeEnfusionViewport connection={nativeConnection} source={source} width={resolution.width} height={resolution.height} roots={document.roots} selected={selected} onSelect={SelectNode} resourceNamespaces={nativeResourceNamespaces} onGeometryChange={ChangeGeometry} />
 							</div>
 						</div>
 					</div>
-					<div className="source-resizer panel-resizer horizontal-resizer" title="Drag to resize Source" onPointerDown={(event) => BeginResize("source", event)} onDoubleClick={() => setSourceHeight(DEFAULT_SOURCE_HEIGHT)} />
-					<div className="source-pane">
+					<div className="source-pane" style={{ display: editorMode === "code" ? "flex" : "none", flexDirection: "column", minHeight: 0, height: "100%", overflow: "hidden" }}>
 						<div className="panel-title source-title source-tabs">
 							<div className="source-tab-buttons">
 								<button className={sourceTab === "source" ? "active" : ""} onClick={() => setSourceTab("source")}>SOURCE</button>
-								<button className={sourceTab === "problems" ? "active" : ""} onClick={() => setSourceTab("problems")}>PROBLEMS {layoutProblems.length > 0 ? `(${layoutProblems.length})` : ""}</button>
+								<button className={sourceTab === "problems" ? "active" : ""} onClick={() => setSourceTab("problems")}>PROBLEMS {layoutProblems.length + nativeCompatibilityWarnings.length > 0 ? `(${layoutProblems.length + nativeCompatibilityWarnings.length})` : ""}</button>
 							</div>
 							<span>{activeProjectPath ?? fileName}</span>
 						</div>
 						{sourceTab === "source" ? <>
-							<textarea value={source} onChange={(event) => { setSource(event.target.value); setDirty(event.target.value !== savedSourceRef.current); }} spellCheck={false} />
+							<textarea aria-label="Layout source" value={source} onChange={(event) => { setSource(event.target.value); setDirty(event.target.value !== savedSourceRef.current); }} spellCheck={false} style={{ flex: "1 1 0", minHeight: 0, width: "100%", boxSizing: "border-box", resize: "none" }} />
 							{parseError && <div className="error">{parseError}</div>}
-						</> : <div className="problems-pane">
-							<div className="problems-toolbar"><span>{layoutProblems.length === 0 ? "No formatting problems detected." : `${layoutProblems.length} problem${layoutProblems.length === 1 ? "" : "s"}`}</span><button disabled={!layoutProblems.some((problem) => problem.canNormalize)} onClick={NormalizeAllFormatting}>Normalize All</button></div>
+						</> : <div className="problems-pane" style={{ flex: "1 1 0", minHeight: 0, overflowY: "auto" }}>
+							<div className="problems-toolbar"><span>{layoutProblems.length + nativeCompatibilityWarnings.length === 0 ? "No issues detected by current checks." : `${layoutProblems.length} formatting · ${nativeCompatibilityWarnings.length} native compatibility`}</span><button disabled={!layoutProblems.some((problem) => problem.canNormalize)} onClick={NormalizeAllFormatting}>Normalize All</button></div>
 							{layoutProblems.map((problem, index) => <div className={`problem-row ${problem.severity}`} key={`${problem.line}-${problem.message}-${index}`}>
 								<div className="problem-main"><b>Line {problem.line}</b><span>{problem.message}</span></div>
 								{problem.detail && <div className="problem-detail">{problem.detail}</div>}
 								{problem.canNormalize && <button onClick={() => NormalizeProblem(problem)}>Normalize Line</button>}
 							</div>)}
+							{nativeCompatibilityWarnings.length > 0 && (
+								<section className="native-compatibility-problems" aria-label="Native compatibility warnings">
+									<div className="native-compatibility-problems-heading">
+										Native loader compatibility · {nativeCompatibilityWarnings.length} warning{nativeCompatibilityWarnings.length === 1 ? "" : "s"}
+									</div>
+									<p>Native DayZ tests found class/property-order risks. These findings are read-only. Normalizing formatting does not repair them.</p>
+									<NativeCompatibilityWarnings warnings={nativeCompatibilityWarnings} />
+								</section>
+							)}
 						</div>}
 					</div>
 				
@@ -1986,6 +2379,16 @@ export default function App() {
 					</div>
 				</aside>
 			</main>
+			<footer className="nih-statusbar" role="status" aria-label="Editor status">
+				<span className="nih-statusbar-mode">Enfusion native preview</span>
+				<span>{resolution.label}</span>
+				<span>{Math.round(zoom * 100)}% zoom</span>
+				<span>{selectedIds.length > 1 ? `${selectedIds.length} selected` : selected ? `${GetWidgetDisplayName(selected)} · ${selected.type}` : "No widget selected"}</span>
+				<span className="nih-statusbar-spacer" />
+				{nativeCompatibilityWarnings.length > 0 && <span className="nih-status-warning">{nativeCompatibilityWarnings.length} native warning{nativeCompatibilityWarnings.length === 1 ? "" : "s"}</span>}
+				{dirty && <span className="nih-status-warning">Unsaved changes</span>}
+				<span className="nih-statusbar-validation">{parseError ? "Source needs review" : "Source parsed"}</span>
+			</footer>
 			{contextMenu && (() => {
 				const node = FindNodeById(document.roots, contextMenu.nodeId);
 				if (!node) return null;
@@ -2019,14 +2422,24 @@ export default function App() {
 				</div>
 			)}
 
+			{pendingLayoutOutput && (
+				<NativeCompatibilityReview
+					actionLabel={pendingLayoutOutput.action === "save" && localSourceMode ? "Save" : "Export"}
+					warnings={nativeCompatibilityWarnings}
+					onCancel={() => setPendingLayoutOutput(null)}
+					onContinue={ContinueLayoutOutput}
+				/>
+			)}
 			{imageSetInspector && <ImageSetInspector
 				path={imageSetInspector.file.path}
 				source={imageSetInspector.source}
 				definition={imageSetInspector.definition}
 				atlasUrl={imageSetInspector.atlasUrl}
-				canSave={projectFileHandlesRef.current.has(imageSetInspector.file.path.toLowerCase())}
+				canSave={!partialProjectMode && projectFileHandlesRef.current.has(imageSetInspector.file.path.toLowerCase())}
 				onClose={() => setImageSetInspector(null)}
 				onSave={async (nextSource) => {
+					if (partialProjectMode)
+						throw new Error("Partial project: imageset saves require a completely enumerable root. Open the GUI folder as Project (Source) to write imagesets.");
 					const handle = projectFileHandlesRef.current.get(imageSetInspector.file.path.toLowerCase());
 					if (!handle)
 						throw new Error("This imageset is read-only. Open the project with Project (Source) to save changes.");
