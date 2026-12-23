@@ -3,11 +3,38 @@
 [CmdletBinding()]
 param(
 	[switch]$CheckOnly,
-	[switch]$OpenBrowser
+	[switch]$OpenBrowser,
+	# Open the studio in its own window when the default browser is Chrome or Edge.
+	[switch]$AppWindow,
+	# Open a window onto a studio that is already running, then exit.
+	[switch]$OpenWindowOnly
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+function Open-StudioWindow([bool]$AsApp) {
+	$url = 'http://localhost:5173'
+	if ($AsApp -and $IsWindows) {
+		# Use the default browser only: remembered dependencies live in its profile.
+		$choice = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice' -ErrorAction SilentlyContinue
+		$progId = if ($choice -and $choice.PSObject.Properties['ProgId']) { $choice.ProgId } else { '' }
+		$exe = if ($progId -like 'ChromeHTML*') { 'chrome.exe' } elseif ($progId -like 'MSEdgeHTM*') { 'msedge.exe' } else { $null }
+		if ($exe) {
+			try {
+				Start-Process $exe -ArgumentList "--app=$url" -ErrorAction Stop | Out-Null
+				return
+			}
+			catch { Write-Warning "Could not open an app window: $($_.Exception.Message)" }
+		}
+	}
+	Start-Process $url | Out-Null
+}
+
+if ($OpenWindowOnly) {
+	Open-StudioWindow $true
+	return
+}
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $nodeCommand = Get-Command node -ErrorAction Stop
@@ -57,7 +84,7 @@ try {
 	Write-Host 'Native API: http://127.0.0.1:48762'
 	Write-Host 'Ctrl+C stops the native service and launcher-owned Vite process.'
 	if ($OpenBrowser) {
-		Start-Process 'http://localhost:5173' | Out-Null
+		Open-StudioWindow $AppWindow
 	}
 
 	# Inherit the console so Node receives Ctrl+C, invokes native host shutdown,

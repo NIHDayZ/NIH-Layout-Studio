@@ -19,7 +19,17 @@ The static web application may still be built and hosted, but **a standalone hos
 
 Do not use your canonical DayZ project or irreplaceable files as the staged native project. Keep the staged project, executable and diagnostic DLL paths outside publicly served directories.
 
-## Recommended startup (single PowerShell 7 console)
+## One-click start
+
+Run `LayoutStudio.cmd` in the repository root. It needs PowerShell 7, and it asks once for the folder of your own copy of Layout Studio by lowinclude, which supplies the preview host and its staging scripts. DayZ is found through Steam. Neither is included in this repository.
+
+- If the `NIH_` variables below are already set, the first run adopts those files as the working set.
+- On each start it compares DayZDiag and the preview host with the working set. If either changed, it stages new files under `%LOCALAPPDATA%\NIH\LayoutStudio\runtime` and renders a test layout. New files are used only if that succeeds; otherwise the previous set stays in use.
+- After installing a newer copy of the preview host, run `LayoutStudio.cmd -AppFolder "C:\Path\To\New\Copy"`.
+- `-RefreshPreview` prepares the files again, `-DayZFolder` sets the DayZ folder, and `-CreateShortcut` adds a desktop shortcut.
+- To remove old sets, delete their folders in `runtime` with the studio closed. They can contain links to mods under the resource root: delete the links first, or use File Explorer, so nothing follows a link into a mod.
+
+## Manual startup (single PowerShell 7 console)
 
 From the repository root, in **PowerShell 7**, set real absolute paths for your local environment:
 
@@ -65,7 +75,7 @@ For launcher use, press Ctrl+C in its foreground console. For manual two-termina
 
 - Port `48762` must be free and accessible locally; the service listens only on `127.0.0.1`. The Vite development origin is fixed to port `5173`. Arbitrary dev ports, LAN addresses, and production web origins are not approved.
 - Native HTTP requests contain layout source; the service stages temporary `.layout` files and produces BMP/geometry artifacts on the local workstation. Unlike the legacy browser-only editor, native rendering therefore **does pass the layout through a local Node process and external native child**.
-- Resource sync can create project-adjacent namespace junctions and rewrite **the staged** `trace.gproj`, creating backup copies as appropriate. Sync is not read-only. Never point it at your authoritative project.
+- Resource sync can create project-adjacent namespace junctions, remove its own junctions for mods that are no longer loaded, and rewrite **the staged** `trace.gproj`, creating backup copies as appropriate. Sync is not read-only. Never point it at your authoritative project.
 - No download, redistributable binary, installer, Windows service, autostart registration, or portable package is currently supplied by this workflow.
 - Do not set permissive CORS, reverse proxy this service, or expose its port publicly. Review the service's origin policy and session model before making any deployment beyond localhost.
 

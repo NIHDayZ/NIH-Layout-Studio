@@ -76,5 +76,6 @@ async function ShutdownService(signal) {
 		process.exit(1);
 	}
 }
-for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{void ShutdownService(signal);});
+// SIGHUP is how Node reports a closed console window on Windows.
+for(const signal of ['SIGINT','SIGTERM','SIGHUP'])process.on(signal,()=>{void ShutdownService(signal);});
 server.listen(PORT,'127.0.0.1',()=>console.log(`[NIH Unified Native Research] http://127.0.0.1:${PORT}; BMP + geometry; no Buldozer`));

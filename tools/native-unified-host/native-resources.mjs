@@ -1,5 +1,5 @@
 /** Project-aware native resource staging. No DayZ installation or original mod is modified. */
-import { readFile, readdir, lstat, realpath, symlink, writeFile, rename, mkdir, copyFile, unlink, stat } from 'node:fs/promises';
+import { readFile, readdir, readlink, lstat, realpath, symlink, writeFile, rename, mkdir, copyFile, unlink, stat } from 'node:fs/promises';
 import { join, dirname, resolve, basename, relative, sep } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 
@@ -82,6 +82,31 @@ async function CheckRoot(base,name) {
 	if (!actual || !physicalBase) throw new Error('Resource root cannot be resolved');
 	return {path,actual};
 }
+async function RealpathOrNull(path) {
+	try { return await realpath(path); }
+	catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+/**
+ * Mod links left by an earlier sync that the studio no longer asks for. Enfusion
+ * would still resolve paths through them, hiding a dependency that isn't loaded.
+ * Only links to this resource root's own mod folder count; anything else is left alone.
+ */
+async function FindStaleMounts(projectDir, base, namespaces) {
+	const wanted = new Set(namespaces.map(name => name.toLowerCase()));
+	const stale = [];
+	for (const entry of await readdir(projectDir, {withFileTypes: true})) {
+		if (!entry.isSymbolicLink() || !NAMESPACE.test(entry.name) || wanted.has(entry.name.toLowerCase())) continue;
+		const target = join(projectDir, entry.name), source = join(base, entry.name);
+		const [actualTarget, actualSource] = await Promise.all([RealpathOrNull(target), RealpathOrNull(source)]);
+		const linked = await readlink(target);
+		// A deleted mod leaves a dangling link, which realpath cannot compare.
+		const same = actualTarget && actualSource
+			? actualTarget.toLowerCase() === actualSource.toLowerCase()
+			: !actualTarget && !actualSource && resolve(linked).toLowerCase() === resolve(source).toLowerCase();
+		if (same) stale.push({name: entry.name, target, linked});
+	}
+	return stale;
+}
 export async function PlanNativeResources(projectPath,resourceBase,names) {
 	const namespaces=NormalizeNamespaces(names);
 	const projectDir=dirname(resolve(projectPath)), base=resolve(resourceBase);
@@ -124,7 +149,8 @@ export async function PlanNativeResources(projectPath,resourceBase,names) {
 		}
 		mounts.push({name,source:root.actual,target,exists});
 	}
-	return {namespaces,mounts,imageSets:imageSets.sort(),styles:styles.sort(),warnings,resourceFingerprint:fingerprint.digest('hex'),original:projectText,updated:BuildManagedProject(projectText,imageSets,styles)};
+	const staleMounts=await FindStaleMounts(projectDir,base,namespaces);
+	return {namespaces,mounts,staleMounts,imageSets:imageSets.sort(),styles:styles.sort(),warnings,resourceFingerprint:fingerprint.digest('hex'),original:projectText,updated:BuildManagedProject(projectText,imageSets,styles)};
 }
 
 export class NativeResourceManager {
@@ -139,7 +165,7 @@ export class NativeResourceManager {
 		// and .imageset registrations, and external edits to the staged project.
 		const normalized = NormalizeNamespaces(names);
 		const plan = await PlanNativeResources(this.projectPath, this.resourceBase, normalized);
-		const mountChanges = plan.mounts.some(mount => !mount.exists);
+		const mountChanges = plan.staleMounts.length > 0 || plan.mounts.some(mount => !mount.exists);
 		const projectChange = plan.updated !== plan.original;
 		const assetChange = this.lastFingerprint !== null && this.lastFingerprint !== plan.resourceFingerprint;
 		const summary = {
@@ -153,9 +179,14 @@ export class NativeResourceManager {
 			this.lastResult = {...summary, backup: null};
 			return {changed: false, ...this.lastResult};
 		}
-		const created = [];
+		const created = [], removed = [];
 		let temp = null, backup = null, projectReplaced = false;
 		try {
+			for (const mount of plan.staleMounts) {
+				// unlink removes only the link, never the mod folder behind it.
+				await unlink(mount.target);
+				removed.push(mount);
+			}
 			for (const mount of plan.mounts) {
 				if (mount.exists) continue;
 				await symlink(mount.source, mount.target, 'junction');
@@ -188,6 +219,7 @@ export class NativeResourceManager {
 				}
 			}
 			for (const path of created.reverse()) await unlink(path).catch(() => {});
+			for (const mount of removed) await symlink(mount.linked, mount.target, 'junction').catch(() => {});
 			throw error;
 		}
 	}

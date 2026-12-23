@@ -10,6 +10,7 @@ const required = [
 	'build',
 	'test:native-connection',
 	'test:native-bridge',
+	'test:native-runtime',
 	'test:geometry-engine',
 	'test:grid-layout',
 	'test:layout-ids',

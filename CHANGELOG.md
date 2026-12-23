@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `LayoutStudio.cmd` starts the studio in one step and can add a desktop shortcut.
+- The launcher prepares new native preview files when DayZ or the preview host changes, and keeps the previous set if the new one cannot render.
+- Unloading a dependency now also removes its link from the staged native project, so the DESIGN view no longer resolves mods that are not loaded.
 - Source-mode projects remember their dependency mods and load order in the browser and offer to load them again.
 - Added a dependency list to the Project tab. Its order sets which mod the property pickers prefer; Enfusion ignores it.
 - Loading the same dependency folder again refreshes it instead of adding a duplicate.

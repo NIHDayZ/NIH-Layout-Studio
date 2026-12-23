@@ -150,10 +150,15 @@ jobs:
       - name: PowerShell launcher syntax
         shell: pwsh
         run: |
-          $tokens = $null
-          $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'scripts/Start-NativeStudio.ps1').Path, [ref]$tokens, [ref]$errors) | Out-Null
-          if ($errors.Count -gt 0) { throw ($errors | Out-String) }
+          foreach ($script in 'scripts/Start-NativeStudio.ps1', 'scripts/Open-LayoutStudio.ps1') {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) { throw ($errors | Out-String) }
+          }
 
       - name: Native Studio preflight unit tests
         run: node --test tests/native-studio-preflight.test.mjs
+
+      - name: Preview file refresh and mod link tests
+        run: node --test tests/native-runtime.test.mjs tests/native-resources.test.mjs
