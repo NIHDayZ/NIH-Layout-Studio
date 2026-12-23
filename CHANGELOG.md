@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Smart guides: a dragged widget snaps to the edges and centers of its parent and siblings, with a line showing the alignment. Guides win over the grid, and Alt ignores both.
 - Snap to Grid works in the DESIGN view for moving and resizing. Hold Alt to place freely.
 - `LayoutStudio.cmd` reinstalls packages after an update changes them.
 - Updated Vite to 7.3.8, which fixes a critical flaw in network-exposed development servers.

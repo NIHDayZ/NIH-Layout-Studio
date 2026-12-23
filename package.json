@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node scripts/run-regression.mjs",
+    "test:smart-guides": "esbuild src/components/SmartGuides.ts --bundle --platform=node --format=esm --target=es2022 --outfile=.dependency-test-build/components/SmartGuides.js && node --test tests/smart-guides.test.mjs",
     "test:tree-search": "esbuild src/components/TreeSearch.ts --bundle --platform=node --format=esm --target=es2022 --outfile=.dependency-test-build/components/TreeSearch.js && node --test tests/tree-search.test.mjs",
     "test:native-runtime": "node --test tests/native-runtime.test.mjs tests/native-resources.test.mjs",
     "test:native-connection": "node --test tests/native-connection-status.test.mjs",

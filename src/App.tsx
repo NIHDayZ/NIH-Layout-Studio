@@ -921,6 +921,7 @@ export default function App() {
 	const [textureToolStatus, setTextureToolStatus] = useState<string | null>(null);
 	const [vanillaLoading, setVanillaLoading] = useState(false);
 	const [snapEnabled, setSnapEnabled] = useState(true);
+	const [guidesEnabled, setGuidesEnabled] = useState(true);
 	const [showGrid, setShowGrid] = useState(false);
 	const [snapSize, setSnapSize] = useState(5);
 	const [contextMenu, setContextMenu] = useState<{ x: number; y: number; nodeId: string } | null>(null);
@@ -2190,6 +2191,7 @@ export default function App() {
 						<label><input type="checkbox" checked={debug.showAnchors} onChange={() => ToggleDebug("showAnchors")} /> Anchors</label>
 						<div className="toolbar-menu-separator" />
 						<label title="Hold Alt while dragging to place freely"><input type="checkbox" checked={snapEnabled} onChange={(event) => setSnapEnabled(event.target.checked)} /> Snap to Grid</label>
+						<label title="Snap to the edges and centers of the parent and siblings. Hold Alt while dragging to place freely"><input type="checkbox" checked={guidesEnabled} onChange={(event) => setGuidesEnabled(event.target.checked)} /> Smart Guides</label>
 						<label><input type="checkbox" checked={showGrid} onChange={(event) => setShowGrid(event.target.checked)} /> Show Grid</label>
 						<label className="snap-size-row">Grid <input type="number" min="1" max="100" value={snapSize} onChange={(event) => setSnapSize(Math.max(1, Math.min(100, Number(event.target.value) || 1)))} /> px</label>
 					</div>
@@ -2296,7 +2298,7 @@ export default function App() {
 					<div ref={previewRef} className="preview-viewport" style={{ display: editorMode === "design" ? undefined : "none", minHeight: 0 }} onWheel={HandlePreviewWheel}>
 						<div className="canvas-stage" style={{ width: resolution.width * zoom, height: resolution.height * zoom }}>
 							<div className="scaled-canvas" style={{ width: resolution.width, height: resolution.height, transform: `scale(${zoom})` }}>
-								<NativeEnfusionViewport connection={nativeConnection} source={source} width={resolution.width} height={resolution.height} roots={document.roots} selected={selected} onSelect={SelectNode} resourceNamespaces={nativeResourceNamespaces} onGeometryChange={ChangeGeometry} onGeometryPreview={BuildGeometrySource} snapSize={snapEnabled ? snapSize : 0} />
+								<NativeEnfusionViewport connection={nativeConnection} source={source} width={resolution.width} height={resolution.height} roots={document.roots} selected={selected} onSelect={SelectNode} resourceNamespaces={nativeResourceNamespaces} onGeometryChange={ChangeGeometry} onGeometryPreview={BuildGeometrySource} snapSize={snapEnabled ? snapSize : 0} guidesEnabled={guidesEnabled} />
 							</div>
 						</div>
 					</div>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent } 
 import type { LayoutNode } from "../model/LayoutTypes";
 import type { Rect } from "../renderer/LayoutMath";
 import { BuildNativeWidgetIdentityMap } from "../renderer/NativeWidgetIdentity";
+import { GetGuideTargets, SnapToGuides, type GuideLine, type GuideRect } from "./SmartGuides";
 import { NATIVE_ENDPOINT, type NativeConnection, type NativeCaptureToken } from "./NativeConnection";
 
 // Groups edits made in the same moment. Renders are serialized and only the newest
@@ -9,6 +10,8 @@ import { NATIVE_ENDPOINT, type NativeConnection, type NativeCaptureToken } from 
 const CAPTURE_DELAY_MS = 40;
 // A normal update finishes sooner than this, so its notice would only flicker.
 const BUSY_NOTICE_DELAY_MS = 500;
+/** How close an edge must be to a guide, in pixels on the user's screen at any zoom. */
+const GUIDE_DISTANCE_PX = 6;
 
 type NativeRect = {
 	path: string;
@@ -17,6 +20,7 @@ type NativeRect = {
 	y: number;
 	width: number;
 	height: number;
+	visible?: boolean;
 };
 type PreviewState = {
 	phase: "pending" | "rendering" | "ready" | "error";
@@ -44,6 +48,10 @@ type DragState = {
 	node: LayoutNode;
 	/** Parent position on screen, which layout coordinates are relative to. */
 	parentOrigin: { x: number; y: number };
+	guideTargets: GuideRect[];
+	guides: GuideLine[];
+	/** Layout pixels per screen pixel at the current zoom. */
+	pixelSize: number;
 };
 
 export function GetManipulatedRect(initial: NativeRect, mode: DragMode, dx: number, dy: number): NativeRect {
@@ -185,7 +193,7 @@ function GetLocalRect({ current, parentOrigin }: DragState): Rect {
 	return { x: current.x - parentOrigin.x, y: current.y - parentOrigin.y, width: current.width, height: current.height };
 }
 
-export function NativeEnfusionViewport({ connection, source, width, height, roots, selected, onSelect, onGeometryChange, onGeometryPreview, resourceNamespaces, snapSize }: {
+export function NativeEnfusionViewport({ connection, source, width, height, roots, selected, onSelect, onGeometryChange, onGeometryPreview, resourceNamespaces, snapSize, guidesEnabled }: {
 	connection: NativeConnection;
 	source: string;
 	width: number;
@@ -199,6 +207,7 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 	resourceNamespaces: readonly string[];
 	/** Grid size in layout pixels; 0 turns snapping off. */
 	snapSize: number;
+	guidesEnabled: boolean;
 }) {
 	const connectionStatus = useSyncExternalStore(connection.subscribe, connection.getSnapshot);
 	const [revision, setRevision] = useState(0);
@@ -433,7 +442,9 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 			pointerId: event.pointerId, mode: handle || "move", path: hit.path, sourceKey,
 			startX: point.x, startY: point.y, initial: { ...hit }, current: { ...hit },
 			parent: { x: 0, y: 0, width: parentRow.width, height: parentRow.height },
-			node, parentOrigin: { x: parentRow.x, y: parentRow.y }
+			node, parentOrigin: { x: parentRow.x, y: parentRow.y },
+			guideTargets: GetGuideTargets(geometry.rows, hit.path), guides: [],
+			pixelSize: width / event.currentTarget.getBoundingClientRect().width
 		};
 		liveRef.current.token = null;
 		liveRef.current.stopped = false;
@@ -450,10 +461,14 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 		const point = ToLayoutPoint(event);
 		const free = GetManipulatedRect(active.initial, active.mode, point.x - active.startX, point.y - active.startY);
 		// Alt places a widget freely without turning the setting off.
-		const current = SnapRect(free, active.initial, active.mode, active.parentOrigin, event.altKey ? 0 : snapSize);
-		// Within one grid step nothing changed, so keep the object and skip a needless render.
-		if (IsSameRect(current, active.current)) return;
-		const next = { ...active, current };
+		const gridRect = SnapRect(free, active.initial, active.mode, active.parentOrigin, event.altKey ? 0 : snapSize);
+		const snapped = guidesEnabled && !event.altKey
+			? SnapToGuides(free, gridRect, active.initial, active.mode, active.guideTargets, GUIDE_DISTANCE_PX * active.pixelSize)
+			: { rect: gridRect, lines: [] };
+		// Between snap positions nothing changed, so keep the object and skip a needless render.
+		const isSame = IsSameRect(snapped.rect, active.current);
+		if (isSame && snapped.lines.length === active.guides.length) return;
+		const next = { ...active, current: isSame ? active.current : snapped.rect, guides: snapped.lines };
 		dragRef.current = next;
 		setDrag(next);
 		StartLiveFrames();
@@ -524,6 +539,13 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 			{displayedRect && (
 				<div data-native-selection="true" style={{ position: "absolute", left: displayedRect.x, top: displayedRect.y, width: displayedRect.width, height: displayedRect.height, border: "1px solid #72c7ff", outline: "1px solid #101820", boxSizing: "border-box", pointerEvents: "none" }} />
 			)}
+			{drag?.guides.map(({ axis, position, from, to }) => (
+				<div key={`${axis}:${position}`} data-native-guide={axis} style={{
+					position: "absolute", background: "#ff4fa3", pointerEvents: "none",
+					left: axis === "x" ? position - drag.pixelSize / 2 : from, top: axis === "x" ? from : position - drag.pixelSize / 2,
+					width: axis === "x" ? drag.pixelSize : to - from, height: axis === "x" ? to - from : drag.pixelSize
+				}} />
+			))}
 			{managedSelection && (
 				<div data-native-managed-notice="true" role="status" aria-live="polite" style={{ position: "absolute", top: 12, left: 12, maxWidth: 410, zIndex: 5, background: "#202833f2", border: "1px solid #f7c66c", borderRadius: 6, boxShadow: "0 2px 12px #0009", padding: "11px 14px", pointerEvents: "none", fontSize: 13, lineHeight: 1.45 }}>
 					<div style={{ fontWeight: 700, color: "#ffda8a", marginBottom: 5 }}>Managed widget — direct manipulation unavailable</div>

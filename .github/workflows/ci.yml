@@ -54,6 +54,9 @@ jobs:
       - name: Hierarchy search tests
         run: npm run test:tree-search
 
+      - name: Smart guide tests
+        run: npm run test:smart-guides
+
       - name: Native-derived grid layout regression tests
         run: npm run test:grid-layout
 

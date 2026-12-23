@@ -357,6 +357,24 @@ test("snapped drags commit grid positions, skip renders inside one step, and Alt
 	assert.equal(server.edited.x, 13);
 });
 
+test("smart guides win over the grid, draw a line, and are ignored with Alt or when off", async t => {
+	const { server, runner, capture } = await Viewport(t);
+	const Guides = () => Elements(runner.tree, element => element.props?.["data-native-guide"]);
+	const Drag = async (event, props) => {
+		runner.props = { ...runner.props, snapSize: 5, ...props }; runner.dirty = true; runner.flush(); await capture();
+		runner.tree.props.onPointerDown(Pointer(15, 15)); runner.flush();
+		runner.tree.props.onPointerMove(event); await Drain(runner);
+		const lines = Guides().length;
+		runner.tree.props.onPointerUp(event); runner.flush();
+		assert.equal(Guides().length, 0, "lines disappear on drop");
+		return [server.edited.x, lines];
+	};
+	// The child starts at x 10, 20 wide, so 150 centers it in the 320 wide parent.
+	assert.deepEqual(await Drag(Pointer(158, 15), { guidesEnabled: true }), [150, 1]);
+	assert.deepEqual(await Drag({ ...Pointer(158, 15), altKey: true }, { guidesEnabled: true }), [153, 0]);
+	assert.deepEqual(await Drag(Pointer(158, 15), { guidesEnabled: false }), [155, 0]);
+});
+
 test("a cancelled drag edits nothing and renders the real layout again", async t => {
 	const { connection, server, runner, props, capture } = await Viewport(t);
 	await capture();
