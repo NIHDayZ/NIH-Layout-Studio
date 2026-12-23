@@ -4,6 +4,7 @@ import type { CanvasDebugOptions } from "./components/Canvas";
 import { NativeEnfusionViewport } from "./components/NativeEnfusionViewport";
 import { NativeConnection } from "./components/NativeConnection";
 import { GetNativeResourceNamespaces } from "./project/NativeResourceNamespaces";
+import { DependencyPanel } from "./components/DependencyPanel";
 import { ProjectPanel } from "./components/ProjectPanel";
 import { PropertyInspector, type FontResourceOption, type ImageSetResourceOption, type StyleResourceOption } from "./components/PropertyInspector";
 import { ImageSetInspector } from "./components/ImageSetInspector";
@@ -16,6 +17,8 @@ import { RectToLayoutGeometry, ResolveRect, type Rect } from "./renderer/LayoutM
 import { LayoutParser } from "./parser/LayoutParser";
 import type { ProjectFile, ProjectWorkspaceModel } from "./project/ProjectTypes";
 import { BuildProjectWorkspace, DisposeProjectWorkspace, ParseImageSetSource, ResolveImageSetAtlasUrl, ResolveProjectImage } from "./project/ProjectWorkspace";
+import { FindMissingResources } from "./project/ResourceDiagnostics";
+import { useDependencyWorkspaces } from "./project/useDependencyWorkspaces";
 import { EncodeImageToEdds, type EddsPixelFormat } from "./project/EddsEncoder";
 import { BuildImageSet } from "./project/ImageSetBuilder";
 import { WorkbenchWidgetTypes } from "./schema/WidgetSchema";
@@ -809,7 +812,14 @@ export default function App() {
 	const [fileName, setFileName] = useState("Untitled.layout");
 	const [activeProjectPath, setActiveProjectPath] = useState<string | null>(null);
 	const [project, setProject] = useState<ProjectWorkspaceModel | null>(null);
-	const [dependencyProjects, setDependencyProjects] = useState<ProjectWorkspaceModel[]>([]);
+	const dependencies = useDependencyWorkspaces({
+		collectFiles: (handle, name) => CollectDirectoryFiles(handle, name, true),
+		onLoadStart: () => setTextureProgress((previous) => ({ ...previous, dependency: null })),
+		onTextureProgress: (progress) => TrackTextures("dependency")(progress),
+		onError: setParseError
+	});
+	const dependencyProjects = dependencies.projects;
+	const dependencyLoading = dependencies.loading;
 	const [vanillaProject, setVanillaProject] = useState<ProjectWorkspaceModel | null>(null);
 	// The native service supplies vanilla style names even when no P:\gui folder was selected.
 	// Project/dependency workspaces still provide their own style definitions and previews.
@@ -891,7 +901,6 @@ export default function App() {
 		}
 		return result;
 	}, [project, dependencyProjects, vanillaProject, nativeVanillaStyles]);
-	const [dependencyLoading, setDependencyLoading] = useState(false);
 	const [textureToolOpen, setTextureToolOpen] = useState(false);
 	const [textureToolFile, setTextureToolFile] = useState<File | null>(null);
 	const [textureToolProjectPath, setTextureToolProjectPath] = useState<string | null>(null);
@@ -940,7 +949,6 @@ export default function App() {
 	const folderRef = useRef<HTMLInputElement>(null);
 	const vanillaFolderRef = useRef<HTMLInputElement>(null);
 	const dependencyFolderRef = useRef<HTMLInputElement>(null);
-	const dependencyProjectsRef = useRef<ProjectWorkspaceModel[]>([]);
 	const previewRef = useRef<HTMLDivElement>(null);
 	const resolution = resolutions[resolutionIndex];
 
@@ -959,8 +967,9 @@ export default function App() {
 
 	useEffect(() => () => DisposeProjectWorkspace(project), [project]);
 	useEffect(() => () => DisposeProjectWorkspace(vanillaProject), [vanillaProject]);
-	useEffect(() => { dependencyProjectsRef.current = dependencyProjects; }, [dependencyProjects]);
-	useEffect(() => () => { for (const dependency of dependencyProjectsRef.current) DisposeProjectWorkspace(dependency); }, []);
+	// The Project tab is not the default, so bring the reload offer into view.
+	const hasPendingDependencies = dependencies.pending.length > 0;
+	useEffect(() => { if (hasPendingDependencies) setLeftPanelTab("project"); }, [hasPendingDependencies]);
 
 	useEffect(() => {
 		function DismissContextMenu() { setContextMenu(null); }
@@ -1060,6 +1069,7 @@ export default function App() {
 			const nextProject = await BuildProjectWorkspace(files, TrackTextures("project"));
 			setProject(nextProject);
 			setWorkspaceStarted(true);
+			void dependencies.BeginProject(null);
 			const firstLayout = nextProject.files.find((file) => file.extension === ".layout");
 			if (firstLayout)
 				await OpenFile(firstLayout.file, firstLayout.path);
@@ -1090,36 +1100,9 @@ export default function App() {
 
 
 	async function OpenDependencyFiles(files: File[]) {
-		if (files.length === 0)
-			return;
-		setTextureProgress((previous) => ({ ...previous, dependency: null }));
-			setDependencyLoading(true);
-		try {
-			const nextDependency = await BuildProjectWorkspace(files, TrackTextures("dependency"));
-			setDependencyProjects((current) => [...current, nextDependency]);
-			setParseError(null);
-		} catch (error) {
-			setParseError(error instanceof Error ? error.message : String(error));
-		} finally {
-			setDependencyLoading(false);
-			if (dependencyFolderRef.current)
-				dependencyFolderRef.current.value = "";
-		}
-	}
-
-	function RemoveDependencyProject(index: number) {
-		setDependencyProjects((current) => {
-			const dependency = current[index];
-			if (dependency)
-				DisposeProjectWorkspace(dependency);
-			return current.filter((_, itemIndex) => itemIndex !== index);
-		});
-	}
-
-	function UnloadDependencyProjects() {
-		for (const dependency of dependencyProjects)
-			DisposeProjectWorkspace(dependency);
-		setDependencyProjects([]);
+		await dependencies.AddFiles(files);
+		if (dependencyFolderRef.current)
+			dependencyFolderRef.current.value = "";
 	}
 
 	async function OpenProjectFile(file: ProjectFile) {
@@ -1267,6 +1250,12 @@ export default function App() {
 		try { return parser.AnalyzeFormatting(source, liveSourceDocument); }
 		catch { return [{ type: "parse", severity: "error", line: 1, message: "Layout could not be analyzed." }]; }
 	}, [source, parser, liveSourceDocument]);
+
+	const resourceProblems = useMemo(
+		() => FindMissingResources(document.roots, project, dependencyProjects, vanillaProject, nativeVanillaStyles),
+		[document, project, dependencyProjects, vanillaProject, nativeVanillaStyles]
+	);
+	const problemCount = layoutProblems.length + resourceProblems.length + nativeCompatibilityWarnings.length;
 
 	function NormalizeProblem(problem: LayoutProblem) {
 		if (!problem.canNormalize) return;
@@ -1649,6 +1638,7 @@ export default function App() {
 			setProject(nextProject);
 			setWorkspaceStarted(true);
 			setLocalSourceMode(!collected.partialRoot);
+			void dependencies.BeginProject(directoryHandle);
 			const firstLayout = nextProject.files.find((file) => file.extension === ".layout");
 			if (firstLayout)
 				await OpenFile(firstLayout.file, firstLayout.path, collected.handles.get(firstLayout.path.toLowerCase()) ?? null);
@@ -1688,6 +1678,7 @@ export default function App() {
 		setPartialProjectMode(false);
 		setInitialFitRequest((current) => current + 1);
 		setProject(null);
+		void dependencies.BeginProject(null);
 		projectFileHandlesRef.current = new Map();
 		projectDirectoryHandleRef.current = null;
 		currentFileHandleRef.current = null;
@@ -1706,6 +1697,7 @@ export default function App() {
 		setPartialProjectMode(false);
 		setInitialFitRequest((current) => current + 1);
 		setProject(null);
+		void dependencies.BeginProject(null);
 		projectFileHandlesRef.current = new Map();
 		projectDirectoryHandleRef.current = null;
 		currentFileHandleRef.current = null;
@@ -1857,45 +1849,8 @@ export default function App() {
 			setParseError("Dependency source mode requires a Chromium browser with the File System Access API. Use Dependency Mod (Upload) instead.");
 			return;
 		}
-		try {
-			setTextureProgress((previous) => ({ ...previous, dependency: null }));
-			setDependencyLoading(true);
-			console.log("[NIH Layout Studio][DependencyImport] stage=picker-open");
-			const directoryHandle = await picker({ mode: "read", id: "nih-layout-studio-dependency-mod" });
-			console.log("[NIH Layout Studio][DependencyImport] stage=folder-selected", { root: directoryHandle.name });
-			const collected = await CollectDirectoryFiles(directoryHandle, directoryHandle.name || "Dependency", true);
-			console.log("[NIH Layout Studio][DependencyImport] stage=collection-complete", { root: directoryHandle.name, files: collected.files.length, skipped: collected.skipped.length });
-			if (collected.files.length === 0)
-				throw new Error(`No accessible files found under ${directoryHandle.name}. Select the mod root containing its resource folders.`);
-			const fontPaths = collected.files.filter((file) => file.name.toLowerCase().endsWith(".fnt"))
-				.map((file) => file.webkitRelativePath);
-			console.info("[NIH Layout Studio] Dependency root resource inventory", {
-				root: directoryHandle.name,
-				fileCount: collected.files.length,
-				fontCount: fontPaths.length,
-				fontPaths,
-				skipped: collected.skipped
-			});
-			if (collected.skipped.length > 0)
-				console.warn(`[NIH Layout Studio] Dependency ${directoryHandle.name}: ${collected.skipped.length} unreadable entries skipped`, collected.skipped);
-			console.log("[NIH Layout Studio][DependencyImport] stage=workspace-build-start", { fileCount: collected.files.length });
-			const nextDependency = await BuildProjectWorkspace(collected.files, TrackTextures("dependency"));
-			console.log("[NIH Layout Studio][DependencyImport] stage=workspace-build-complete", { root: nextDependency.name, files: nextDependency.files.length, fonts: nextDependency.files.filter((file) => file.extension === ".fnt").length });
-			setDependencyProjects((current) => [...current, nextDependency]);
-			setParseError(null);
-			console.log("[NIH Layout Studio][DependencyImport] stage=committed");
-		} catch (error) {
-			if ((error as DOMException)?.name !== "AbortError") {
-				console.error("[NIH Layout Studio][DependencyImport] stage=failed", error);
-				setParseError(error instanceof Error ? error.message : String(error));
-			} else {
-				console.log("[NIH Layout Studio][DependencyImport] stage=cancelled");
-			}
-		} finally {
-			setDependencyLoading(false);
-		}
+		await dependencies.AddFolder((settings) => picker(settings));
 	}
-
 
 	async function OpenLocalVanillaGui() {
 		const picker = (window as any).showDirectoryPicker;
@@ -1934,6 +1889,7 @@ export default function App() {
 				return;
 			const file = await handle.getFile();
 			setProject(null);
+			void dependencies.BeginProject(null);
 			projectFileHandlesRef.current = new Map();
 			await OpenFile(file, null, handle);
 		} catch (error) {
@@ -2149,8 +2105,8 @@ export default function App() {
 						<div className="toolbar-menu-label">Dependency mod resources</div>
 						<button onClick={() => { CloseToolbarMenus(); dependencyFolderRef.current?.click(); }} disabled={dependencyLoading}>{dependencyLoading ? "Indexing…" : "Dependency Mod (Upload)…"}</button>
 						<button onClick={() => { CloseToolbarMenus(); void OpenLocalDependencyMod(); }} disabled={dependencyLoading || !sourceAccessSupported} title={!sourceAccessSupported ? "Source mode requires the File System Access API. Use Upload mode in this browser." : undefined}>Dependency Mod (Source)…</button>
-						{dependencyProjects.map((dependency, index) => <button key={`${dependency.name}:${index}`} onClick={() => { CloseToolbarMenus(); RemoveDependencyProject(index); }}>Unload {dependency.name}<span className="menu-shortcut">#{index + 1}</span></button>)}
-						{dependencyProjects.length > 1 && <button onClick={() => { CloseToolbarMenus(); UnloadDependencyProjects(); }}>Unload All Dependencies<span className="menu-shortcut">{dependencyProjects.length}</span></button>}
+						{dependencyProjects.map((dependency, index) => <button key={`${dependency.name}:${index}`} onClick={() => { CloseToolbarMenus(); dependencies.Remove(index); }}>Unload {dependency.name}<span className="menu-shortcut">#{index + 1}</span></button>)}
+						{dependencyProjects.length > 1 && <button onClick={() => { CloseToolbarMenus(); dependencies.UnloadAll(); }}>Unload All Dependencies<span className="menu-shortcut">{dependencyProjects.length}</span></button>}
 						<div className="toolbar-menu-separator" />
 						<div className="toolbar-menu-label">Vanilla DayZ resources</div>
 						<button onClick={() => { CloseToolbarMenus(); vanillaFolderRef.current?.click(); }} disabled={vanillaLoading || !!vanillaProject}>Vanilla GUI (Upload)…<span className="menu-shortcut">P:\gui</span></button>
@@ -2251,7 +2207,10 @@ export default function App() {
 								<span>PROJECT</span>
 								{project && <span>{project.files.length} files · {project.imageSets.size} imagesets · {project.fontFamilies.size + new Set(project.bitmapFonts.values()).size} fonts · {project.widgetStyles.size} style widget types · {project.eddsDecoded.size} EDDS decoded{project.eddsFailed.size ? ` · ${project.eddsFailed.size} EDDS unsupported` : ""}{dependencyProjects.length ? ` · Dependencies: ${dependencyProjects.length}` : ""}{vanillaProject ? ` · Vanilla: ${vanillaProject.imageSets.size} sets / ${vanillaProject.fontFamilies.size + new Set(vanillaProject.bitmapFonts.values()).size} fonts` : ""}</span>}
 							</div>
-							<div className="left-panel-scroll"><ProjectPanel project={project} activePath={activeProjectPath} onOpenFile={(file) => void OpenProjectFile(file)} onConvertTexture={(file) => OpenTextureTool(file.file, file.path)} /></div>
+							<div className="left-panel-scroll">
+								<DependencyPanel projects={dependencyProjects} pending={dependencies.pending} notice={dependencies.notice} loading={dependencyLoading} onMove={dependencies.Move} onRemove={dependencies.Remove} onLoadPending={() => void dependencies.LoadPending()} onForgetPending={dependencies.ForgetPending} />
+								<ProjectPanel project={project} activePath={activeProjectPath} onOpenFile={(file) => void OpenProjectFile(file)} onConvertTexture={(file) => OpenTextureTool(file.file, file.path)} />
+							</div>
 						</section>
 					) : (
 						<section className="left-panel hierarchy-panel" role="tabpanel" style={{ minHeight: 0, minWidth: 0 }}>
@@ -2340,7 +2299,7 @@ export default function App() {
 						<div className="panel-title source-title source-tabs">
 							<div className="source-tab-buttons">
 								<button className={sourceTab === "source" ? "active" : ""} onClick={() => setSourceTab("source")}>SOURCE</button>
-								<button className={sourceTab === "problems" ? "active" : ""} onClick={() => setSourceTab("problems")}>PROBLEMS {layoutProblems.length + nativeCompatibilityWarnings.length > 0 ? `(${layoutProblems.length + nativeCompatibilityWarnings.length})` : ""}</button>
+								<button className={sourceTab === "problems" ? "active" : ""} onClick={() => setSourceTab("problems")}>PROBLEMS {problemCount > 0 ? `(${problemCount})` : ""}</button>
 							</div>
 							<span>{activeProjectPath ?? fileName}</span>
 						</div>
@@ -2348,8 +2307,8 @@ export default function App() {
 							<textarea aria-label="Layout source" value={source} onChange={(event) => { setSource(event.target.value); setDirty(event.target.value !== savedSourceRef.current); }} spellCheck={false} style={{ flex: "1 1 0", minHeight: 0, width: "100%", boxSizing: "border-box", resize: "none" }} />
 							{parseError && <div className="error">{parseError}</div>}
 						</> : <div className="problems-pane" style={{ flex: "1 1 0", minHeight: 0, overflowY: "auto" }}>
-							<div className="problems-toolbar"><span>{layoutProblems.length + nativeCompatibilityWarnings.length === 0 ? "No issues detected by current checks." : `${layoutProblems.length} formatting · ${nativeCompatibilityWarnings.length} native compatibility`}</span><button disabled={!layoutProblems.some((problem) => problem.canNormalize)} onClick={NormalizeAllFormatting}>Normalize All</button></div>
-							{layoutProblems.map((problem, index) => <div className={`problem-row ${problem.severity}`} key={`${problem.line}-${problem.message}-${index}`}>
+							<div className="problems-toolbar"><span>{problemCount === 0 ? "No issues detected by current checks." : `${layoutProblems.length} formatting · ${resourceProblems.length} missing resources · ${nativeCompatibilityWarnings.length} native compatibility`}</span><button disabled={!layoutProblems.some((problem) => problem.canNormalize)} onClick={NormalizeAllFormatting}>Normalize All</button></div>
+							{[...resourceProblems, ...layoutProblems].map((problem, index) => <div className={`problem-row ${problem.severity}`} key={`${problem.line}-${problem.message}-${index}`}>
 								<div className="problem-main"><b>Line {problem.line}</b><span>{problem.message}</span></div>
 								{problem.detail && <div className="problem-detail">{problem.detail}</div>}
 								{problem.canNormalize && <button onClick={() => NormalizeProblem(problem)}>Normalize Line</button>}

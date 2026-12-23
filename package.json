@@ -31,6 +31,7 @@
     "build:bc7-tests": "tsc src/project/Bc7Decoder.ts src/project/EddsDecoder.ts --target es2022 --module es2022 --moduleResolution bundler --skipLibCheck --rootDir src --outDir .bc7-test-build",
     "test:fnt5": "tsc src/project/Fnt5Metadata.ts --target es2022 --module es2022 --moduleResolution bundler --skipLibCheck --outDir .fnt5-test-build && node --test tests/fnt5-metadata.test.mjs",
     "test:sdf-preview": "tsc src/project/SdfRasterMath.ts --target es2022 --module es2022 --moduleResolution bundler --skipLibCheck --outDir .sdf-preview-test-build && node --test tests/sdf-preview.test.mjs",
+    "test:dependencies": "esbuild src/project/DependencyOrder.ts src/project/ResourceDiagnostics.ts src/parser/LayoutParser.ts src/project/ProjectWorkspace.ts --bundle --platform=node --format=esm --target=es2022 --outbase=src --outdir=.dependency-test-build && node --test tests/dependencies.test.mjs",
     "test:imageset": "tsc src/project/ImageSetVariants.ts --target es2022 --module es2022 --moduleResolution bundler --skipLibCheck --outDir .imageset-test-build && esbuild src/project/ProjectWorkspace.ts --bundle --platform=node --format=esm --target=es2022 --outfile=.imageset-test-build/ProjectWorkspace.js && node --test tests/imageset-variants.test.mjs",
     "compare:workbench-common": "node scripts/compare-workbench-common.mjs",
     "extract:workbench-content": "node scripts/extract-workbench-content.mjs",

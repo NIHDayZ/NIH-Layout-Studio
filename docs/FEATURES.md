@@ -22,6 +22,8 @@ A summary of what NIH Layout Studio supports today, and what it does not. Based 
 | Project resources | Writable in Source mode |
 | Dependency mod resources | Read-only, resolved in load order |
 | Vanilla DayZ GUI (`P:\gui`) | Read-only |
+| Remembered dependencies | Source-mode projects offer to reload their dependency mods in the same order |
+| Missing resource warnings | Listed in the Problems tab |
 | Precedence | Project → dependencies → vanilla → fallback |
 | `.styles` | Real parsing; resolved styles applied to the preview |
 | State-aware styles | Normal, Focus, Disabled, hover-like, pressed-like |

@@ -1422,3 +1422,16 @@ input[type="checkbox"] { accent-color: var(--nih-accent); }
 	clip-path: inset(50%);
 	white-space: nowrap;
 }
+
+/* Dependency mod list and remembered dependencies */
+.dependency-panel { padding: 6px 8px 8px; border-bottom: 1px solid var(--nih-border); color: var(--nih-text); font-size: 12px; }
+.dependency-heading { display: flex; justify-content: space-between; margin-bottom: 4px; font-weight: 600; }
+.dependency-heading span { color: var(--nih-muted); font-weight: 400; }
+.dependency-row { display: flex; align-items: center; gap: 3px; min-height: 28px; }
+.dependency-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dependency-row button { flex: 0 0 26px; height: 24px; padding: 0; }
+.dependency-pending { margin-top: 4px; }
+.dependency-pending strong { display: block; overflow-wrap: anywhere; }
+.dependency-pending-actions { display: flex; gap: 6px; margin-top: 6px; }
+.dependency-pending-actions button { padding: 4px 10px; }
+.dependency-notice { margin-top: 6px; color: #fbbf24; white-space: pre-line; overflow-wrap: anywhere; }

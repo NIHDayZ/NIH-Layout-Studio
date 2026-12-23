@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Source-mode projects remember their dependency mods and load order in the browser and offer to load them again.
+- Added a dependency list to the Project tab. Its order sets which mod the property pickers prefer; Enfusion ignores it.
+- Loading the same dependency folder again refreshes it instead of adding a duplicate.
+- The Problems tab lists images, imagesets, styles, and fonts missing from all loaded resources, and names the mod when the path shows it.
+
 ## 0.37.0 - Workbench inventory and editor onboarding
 
 - Audited Workbench widget class inventory and expanded layout-facing schema coverage, preserving compatibility aliases.

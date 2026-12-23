@@ -229,7 +229,7 @@ function RemoveRoot(path: string, rootName: string) {
 	return path.toLowerCase().startsWith(prefix.toLowerCase()) ? path.slice(prefix.length) : path;
 }
 
-function FindFile(files: ProjectFile[], resourcePath: string): ProjectFile | undefined {
+export function FindFile(files: ProjectFile[], resourcePath: string): ProjectFile | undefined {
 	const cleaned = NormalizePath(StripGuid(resourcePath)).replace(/^\//, "").toLowerCase();
 	return files.find((candidate) => {
 		const path = candidate.path.toLowerCase();
@@ -253,7 +253,7 @@ function AddImageSetAlias(aliases: Map<string, ImageSetDefinition>, key: string 
 	aliases.set(FileStem(normalized), set);
 }
 
-function FindAtlasSource(files: ProjectFile[], texturePath: string): ProjectFile | undefined {
+export function FindAtlasSource(files: ProjectFile[], texturePath: string): ProjectFile | undefined {
 	const renderableExtensions = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg", ".tga"];
 	const direct = FindFile(files, texturePath);
 	if (direct && renderableExtensions.includes(direct.extension))

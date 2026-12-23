@@ -36,7 +36,7 @@ export interface LayoutDocument {
 }
 
 export interface LayoutProblem {
-	type: "format" | "duplicate" | "parse";
+	type: "format" | "duplicate" | "parse" | "resource";
 	severity: "warning" | "error";
 	line: number;
 	message: string;

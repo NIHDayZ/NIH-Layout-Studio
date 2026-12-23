@@ -17,6 +17,7 @@ const required = [
 	'test:fnt5',
 	'test:sdf-preview',
 	'test:imageset',
+	'test:dependencies',
 	'test:widget-census',
 ];
 

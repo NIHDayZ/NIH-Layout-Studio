@@ -31,7 +31,7 @@ This guide covers everyday workflows in NIH Layout Studio. For a fast first run,
 | Dependency mods | Other mods your project relies on | No |
 | Vanilla DayZ GUI (`P:\gui`) | Base game UI resources | No |
 
-**Resolution order.** When a resource exists in more than one root, the first match wins: project, then dependency mods (in load order), then vanilla, then a fallback placeholder.
+**Resolution order.** In the property pickers, when a resource exists in more than one root, the first match wins: project, then dependency mods (in load order), then vanilla, then a fallback placeholder.
 
 **Source mode vs Upload mode.** Source mode opens files directly and can save back to them. Upload mode loads a temporary copy and saves by exporting. See [Loading files](#loading-files).
 
@@ -67,10 +67,14 @@ Use Upload mode for quick inspection, or when your browser does not support Sour
 For the most accurate preview, give the app all three kinds of roots:
 
 1. **Project:** your mod's folder.
-2. **Dependency mods:** add each mod your layouts use. Order matters: earlier entries take priority over later ones (load order).
+2. **Dependency mods:** add each mod your layouts use. For the native DESIGN view, the folder name must match the mod folder under the native resource root (`P:\` by default).
 3. **Vanilla GUI:** the vanilla `P:\gui` content, or an extracted copy of it.
 
-If an image, font, or style is missing from all roots, the app shows fallback or placeholder behavior instead of failing.
+If an image, font, or style is missing from all roots, the app shows fallback or placeholder behavior instead of failing. The **Problems** tab lists what is missing and, when the path shows it, which mod to load. Without the vanilla GUI loaded, resources that could be vanilla are grouped into one entry.
+
+**Dependency order.** Use the arrows in the dependency list at the top of the Project tab. When two mods define the same style, font or imageset name, the property pickers list the higher one. The native DESIGN view resolves resources through Enfusion and ignores this order.
+
+**Remembered dependencies.** When you open a project with **Project (Source)**, the app remembers its dependency mods and their order in this browser. Next time, choose **Load** in the Project tab; the browser may ask you to allow folder access again. **Forget** drops the entries that are not loaded, and unloading a mod also stops it being remembered. Mods added with **Dependency Mod (Upload)** are remembered by name only, so you must add them again. Clearing site data removes the list.
 
 ## Viewing a layout
 
