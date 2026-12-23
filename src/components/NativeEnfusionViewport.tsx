@@ -60,6 +60,25 @@ export function GetManipulatedRect(initial: NativeRect, mode: DragMode, dx: numb
 	return { ...initial, x, y, width, height };
 }
 
+/**
+ * Snaps the edges being dragged to a grid measured from the parent, as layout positions are.
+ * An axis the pointer has not moved along keeps its exact value.
+ */
+export function SnapRect(rect: NativeRect, initial: NativeRect, mode: DragMode, origin: { x: number; y: number }, grid: number): NativeRect {
+	if (!(grid > 0)) return rect;
+	function SnapAxis(start: number, size: number, initialStart: number, initialSize: number, offset: number, movesStart: boolean, movesEnd: boolean): [number, number] {
+		if (start === initialStart && size === initialSize) return [start, size];
+		const Snap = (value: number) => Math.round((value - offset) / grid) * grid + offset;
+		if (mode === "move") return [Snap(start), size];
+		const nextStart = movesStart ? Snap(start) : start;
+		const nextEnd = movesEnd ? Snap(start + size) : start + size;
+		return nextEnd - nextStart >= 2 ? [nextStart, nextEnd - nextStart] : [start, size];
+	}
+	const [x, width] = SnapAxis(rect.x, rect.width, initial.x, initial.width, origin.x, mode.includes("w"), mode.includes("e"));
+	const [y, height] = SnapAxis(rect.y, rect.height, initial.y, initial.height, origin.y, mode.includes("n"), mode.includes("s"));
+	return { ...rect, x, y, width, height };
+}
+
 function FindSourceParent(roots: readonly LayoutNode[], target: LayoutNode): LayoutNode | null {
 	function Search(nodes: readonly LayoutNode[], parent: LayoutNode | null): LayoutNode | null | undefined {
 		for (const node of nodes) {
@@ -158,11 +177,15 @@ async function RequestFrame(source: string, width: number, height: number, sessi
 	return { frame: data.frame, bmp };
 }
 
+function IsSameRect(a: NativeRect, b: NativeRect): boolean {
+	return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
 function GetLocalRect({ current, parentOrigin }: DragState): Rect {
 	return { x: current.x - parentOrigin.x, y: current.y - parentOrigin.y, width: current.width, height: current.height };
 }
 
-export function NativeEnfusionViewport({ connection, source, width, height, roots, selected, onSelect, onGeometryChange, onGeometryPreview, resourceNamespaces }: {
+export function NativeEnfusionViewport({ connection, source, width, height, roots, selected, onSelect, onGeometryChange, onGeometryPreview, resourceNamespaces, snapSize }: {
 	connection: NativeConnection;
 	source: string;
 	width: number;
@@ -174,6 +197,8 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 	/** Returns the layout source as it would be after the edit, without applying it. */
 	onGeometryPreview: (node: LayoutNode, parent: Rect, rect: Rect) => string;
 	resourceNamespaces: readonly string[];
+	/** Grid size in layout pixels; 0 turns snapping off. */
+	snapSize: number;
 }) {
 	const connectionStatus = useSyncExternalStore(connection.subscribe, connection.getSnapshot);
 	const [revision, setRevision] = useState(0);
@@ -423,7 +448,11 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 		const active = dragRef.current;
 		if (!active || active.pointerId !== event.pointerId || active.sourceKey !== sourceKey) return;
 		const point = ToLayoutPoint(event);
-		const current = GetManipulatedRect(active.initial, active.mode, point.x - active.startX, point.y - active.startY);
+		const free = GetManipulatedRect(active.initial, active.mode, point.x - active.startX, point.y - active.startY);
+		// Alt places a widget freely without turning the setting off.
+		const current = SnapRect(free, active.initial, active.mode, active.parentOrigin, event.altKey ? 0 : snapSize);
+		// Within one grid step nothing changed, so keep the object and skip a needless render.
+		if (IsSameRect(current, active.current)) return;
 		const next = { ...active, current };
 		dragRef.current = next;
 		setDrag(next);
@@ -478,7 +507,7 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 		const parentPathForIdentity = active.path.split(".").slice(0, -1).join(".");
 		if (identity?.byNativePath.get(parentPathForIdentity) !== FindSourceParent(roots, node)) return;
 		const { initial, current } = active;
-		if (initial.x === current.x && initial.y === current.y && initial.width === current.width && initial.height === current.height) return;
+		if (IsSameRect(initial, current)) return;
 		setDroppedRect(current);
 		// The inverse geometry encoder expects parent-local coordinates, not absolute native screen coordinates.
 		onGeometryChange(node, active.parent, GetLocalRect(active));

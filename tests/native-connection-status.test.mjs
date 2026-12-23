@@ -8,7 +8,7 @@ import { Mount, Elements } from "./helpers/native-viewport-harness.mjs";
 buildSync({ entryPoints: ["src/components/NativeConnection.ts"], bundle: true, platform: "node", format: "esm", outfile: ".geometry-engine-test-build/NativeConnection.js" });
 buildSync({ entryPoints: ["src/components/NativeEnfusionViewport.tsx"], bundle: true, platform: "node", format: "esm", alias: { react: "./tests/helpers/native-viewport-harness.mjs", "react/jsx-runtime": "./tests/helpers/native-viewport-harness.mjs" }, outfile: ".geometry-engine-test-build/NativeViewportLifecycle.js" });
 const { NativeConnection } = await import("../.geometry-engine-test-build/NativeConnection.js");
-const { NativeEnfusionViewport } = await import("../.geometry-engine-test-build/NativeViewportLifecycle.js");
+const { NativeEnfusionViewport, SnapRect } = await import("../.geometry-engine-test-build/NativeViewportLifecycle.js");
 
 const Status = (status = "host-unverified", sessionId = "session-a", sequence = 1) => ({ nativeOnly: true, sessionId, status, frame: status === "ready" ? { sequence } : null });
 const Json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
@@ -329,6 +329,32 @@ test("dragging renders the newest position after each frame, then commits once a
 	await capture();
 	assert.equal(Rendered(server).at(-1), props.source);
 	assert.equal(connection.getSnapshot().phase, "connected"); assert.equal(Handles(runner).length, 8);
+});
+
+test("snapping aligns dragged edges to the parent grid and leaves other axes exact", () => {
+	const initial = { path: "0.0", name: "Child", x: 13, y: 12, width: 21, height: 20 };
+	const origin = { x: 3, y: 0 };
+	const Snap = (change, mode, grid = 5) => { const { x, y, width, height } = SnapRect({ ...initial, ...change }, initial, mode, origin, grid); return [x, y, width, height]; };
+	assert.deepEqual(Snap({ x: 21 }, "move"), [23, 12, 21, 20], "the untouched y stays off-grid");
+	assert.deepEqual(Snap({ width: 28 }, "e"), [13, 12, 30, 20]);
+	assert.deepEqual(Snap({ x: 17, width: 17 }, "w"), [18, 12, 16, 20], "the right edge does not move");
+	assert.deepEqual(Snap({ width: 2 }, "e"), [13, 12, 2, 20], "never collapses");
+	assert.deepEqual(Snap({ x: 21 }, "move", 0), [21, 12, 21, 20]);
+});
+
+test("snapped drags commit grid positions, skip renders inside one step, and Alt moves freely", async t => {
+	const { server, runner, capture } = await Viewport(t);
+	runner.props = { ...runner.props, snapSize: 5 }; runner.dirty = true; runner.flush();
+	await capture();
+	runner.tree.props.onPointerDown(Pointer(15, 15)); runner.flush();
+	for (const x of [16, 17, 23, 24]) { runner.tree.props.onPointerMove(Pointer(x, 15)); await Drain(runner); }
+	assert.deepEqual(Rendered(server).slice(1), ["live 20,10"]);
+	runner.tree.props.onPointerUp(Pointer(24, 15)); runner.flush(); await capture();
+	assert.equal(server.edited.x, 20);
+	runner.tree.props.onPointerDown(Pointer(15, 15)); runner.flush();
+	runner.tree.props.onPointerMove({ ...Pointer(18, 15), altKey: true }); await Drain(runner);
+	runner.tree.props.onPointerUp(Pointer(18, 15)); runner.flush();
+	assert.equal(server.edited.x, 13);
 });
 
 test("a cancelled drag edits nothing and renders the real layout again", async t => {

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Snap to Grid works in the DESIGN view for moving and resizing. Hold Alt to place freely.
+- `LayoutStudio.cmd` reinstalls packages after an update changes them.
+- Updated Vite to 7.3.8, which fixes a critical flaw in network-exposed development servers.
 - The DESIGN view redraws through Enfusion while you drag or resize, and about half a second sooner after every other edit.
 - Added search by name or type to the hierarchy. Enter and Shift+Enter step through matches.
 - Added **Move to Top Level** to the hierarchy menu, which moves a widget directly under the layout root.

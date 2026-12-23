@@ -38,8 +38,11 @@ if ($running -and $running.PSObject.Properties['nativeOnly']) {
 	return
 }
 
-if (-not (Test-Path (Join-Path $repoRoot 'node_modules/vite/bin/vite.js'))) {
-	Write-Host 'Installing the studio packages (first run only)...'
+# npm records what it installed in node_modules, so an older record means a pull changed the packages.
+$installed = Get-Item (Join-Path $repoRoot 'node_modules/.package-lock.json') -Force -ErrorAction SilentlyContinue
+$wanted = Get-Item (Join-Path $repoRoot 'package-lock.json')
+if (-not $installed -or $installed.LastWriteTimeUtc -lt $wanted.LastWriteTimeUtc) {
+	Write-Host 'Installing the studio packages...'
 	Push-Location $repoRoot
 	try {
 		npm ci
