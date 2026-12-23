@@ -19,6 +19,7 @@ const required = [
 	'test:sdf-preview',
 	'test:imageset',
 	'test:dependencies',
+	'test:tree-search',
 	'test:widget-census',
 ];
 

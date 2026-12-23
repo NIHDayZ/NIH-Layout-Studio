@@ -1435,3 +1435,8 @@ input[type="checkbox"] { accent-color: var(--nih-accent); }
 .dependency-pending-actions { display: flex; gap: 6px; margin-top: 6px; }
 .dependency-pending-actions button { padding: 4px 10px; }
 .dependency-notice { margin-top: 6px; color: #fbbf24; white-space: pre-line; overflow-wrap: anywhere; }
+
+/* Hierarchy search stays reachable while a long tree scrolls. */
+.tree-search { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; padding: 6px; background: var(--nih-panel, #101412); }
+.tree-search input { flex: 1; min-width: 0; padding: 6px 8px; }
+.tree-search span { flex: 0 0 auto; color: var(--nih-muted); font-size: 11px; }

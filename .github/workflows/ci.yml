@@ -51,6 +51,9 @@ jobs:
       - name: Dependency order and missing resource tests
         run: npm run test:dependencies
 
+      - name: Hierarchy search tests
+        run: npm run test:tree-search
+
       - name: Native-derived grid layout regression tests
         run: npm run test:grid-layout
 

@@ -159,7 +159,7 @@ async function Viewport(t, initial = Status()) {
 	globalThis.window = { setTimeout, clearTimeout };
 	const child = { id: "child", name: "Child", type: "PanelWidgetClass", properties: [], children: [] };
 	const roots = [{ id: "root", name: "Root", type: "FrameWidgetClass", properties: [], children: [child] }];
-	const props = { connection, source: "FrameWidgetClass Root { }\r\n", width: 320, height: 200, roots, selected: child, resourceNamespaces: ["TestResources"], onSelect: () => {}, onGeometryChange: () => { ++server.edits; } };
+	const props = { connection, source: "FrameWidgetClass Root { }\r\n", width: 320, height: 200, roots, selected: child, resourceNamespaces: ["TestResources"], onSelect: () => {}, onGeometryChange: (_node, _parent, rect) => { ++server.edits; server.edited = rect; }, onGeometryPreview: (_node, _parent, rect) => `live ${rect.x},${rect.y}` };
 	server.posts = 0; server.edits = 0; server.geometryHash = "hash-a";
 	globalThis.fetch = async (url, options) => {
 		server.calls.push({ url, options });
@@ -306,6 +306,64 @@ test("unmount aborts an obsolete render still running after a source edit", asyn
 	assert.ok(request.options.signal.aborted);
 	server.renderGate.resolve(); await Drain(); assert.equal(runner.lateUpdates, 0);
 	runner.unmount = () => {};
+});
+
+const Rendered = server => server.calls.filter(call => call.url.endsWith("/render")).map(call => JSON.parse(call.options.body).source);
+const Pointer = (clientX, clientY) => ({ button: 0, pointerId: 1, clientX, clientY, target: { closest: () => null }, preventDefault() {},
+	currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 320, height: 200 }), setPointerCapture() {}, hasPointerCapture: () => false } });
+
+test("dragging renders the newest position after each frame, then commits once and keeps the selection box", async t => {
+	const { connection, server, runner, props, capture } = await Viewport(t);
+	await capture();
+	server.renderGate = Deferred();
+	runner.tree.props.onPointerDown(Pointer(15, 15)); runner.flush();
+	for (const x of [16, 20, 25]) { runner.tree.props.onPointerMove(Pointer(x, 15)); await Drain(runner); }
+	assert.deepEqual(Rendered(server).slice(1), ["live 11,10"], "one render at a time");
+	await connection.check(); runner.flush();
+	assert.equal(Handles(runner).length, 8, "extra frames do not end the drag");
+	server.renderGate.resolve(); server.renderGate = null; await Drain(runner);
+	assert.deepEqual(Rendered(server).slice(1), ["live 11,10", "live 20,10"], "positions passed during a render are skipped");
+	runner.tree.props.onPointerUp(Pointer(25, 15)); runner.flush();
+	assert.equal(server.edits, 1); assert.deepEqual(server.edited, { x: 20, y: 10, width: 20, height: 20 });
+	assert.equal(Elements(runner.tree, element => element.props?.["data-native-selection"]).length, 1);
+	await capture();
+	assert.equal(Rendered(server).at(-1), props.source);
+	assert.equal(connection.getSnapshot().phase, "connected"); assert.equal(Handles(runner).length, 8);
+});
+
+test("a cancelled drag edits nothing and renders the real layout again", async t => {
+	const { connection, server, runner, props, capture } = await Viewport(t);
+	await capture();
+	runner.tree.props.onPointerDown(Pointer(15, 15)); runner.flush();
+	runner.tree.props.onPointerMove(Pointer(40, 15)); await Drain(runner);
+	runner.tree.props.onPointerCancel(Pointer(40, 15)); runner.flush(); await capture();
+	assert.equal(server.edits, 0); assert.equal(Rendered(server).at(-1), props.source);
+	assert.equal(connection.getSnapshot().phase, "connected");
+});
+
+test("a failed live frame stops live updates but not the drag", async t => {
+	const { server, runner, capture } = await Viewport(t);
+	await capture();
+	runner.tree.props.onPointerDown(Pointer(15, 15)); runner.flush();
+	server.renderError = true;
+	runner.tree.props.onPointerMove(Pointer(30, 15)); await Drain(runner);
+	const count = Rendered(server).length;
+	runner.tree.props.onPointerMove(Pointer(40, 15)); await Drain(runner);
+	assert.equal(Rendered(server).length, count);
+	server.renderError = false;
+	runner.tree.props.onPointerUp(Pointer(40, 15)); runner.flush(); await capture();
+	assert.equal(server.edits, 1); assert.equal(Handles(runner).length, 8);
+});
+
+test("the busy notice appears only when an update is slow", async t => {
+	const { server, runner, capture } = await Viewport(t);
+	await capture();
+	const Notices = () => Elements(runner.tree, element => element.props?.role === "status").length;
+	server.renderGate = Deferred();
+	runner.props = { ...runner.props, source: "changed" }; runner.dirty = true; runner.flush();
+	t.mock.timers.tick(100); await Drain(runner); assert.equal(Notices(), 0);
+	t.mock.timers.tick(500); await Drain(runner); assert.equal(Notices(), 1);
+	server.renderGate.resolve(); await Drain(runner); assert.equal(Notices(), 0);
 });
 
 test("header owns monitoring independently of source and exposes meaningful accessible status text", () => {

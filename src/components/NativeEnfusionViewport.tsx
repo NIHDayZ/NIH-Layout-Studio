@@ -4,7 +4,11 @@ import type { Rect } from "../renderer/LayoutMath";
 import { BuildNativeWidgetIdentityMap } from "../renderer/NativeWidgetIdentity";
 import { NATIVE_ENDPOINT, type NativeConnection, type NativeCaptureToken } from "./NativeConnection";
 
-const CAPTURE_DELAY_MS = 550;
+// Groups edits made in the same moment. Renders are serialized and only the newest
+// queued one runs, so no longer wait is needed to protect the native host.
+const CAPTURE_DELAY_MS = 40;
+// A normal update finishes sooner than this, so its notice would only flicker.
+const BUSY_NOTICE_DELAY_MS = 500;
 
 type NativeRect = {
 	path: string;
@@ -37,6 +41,9 @@ type DragState = {
 	initial: NativeRect;
 	current: NativeRect;
 	parent: Rect;
+	node: LayoutNode;
+	/** Parent position on screen, which layout coordinates are relative to. */
+	parentOrigin: { x: number; y: number };
 };
 
 export function GetManipulatedRect(initial: NativeRect, mode: DragMode, dx: number, dy: number): NativeRect {
@@ -128,7 +135,34 @@ async function ReadGeometry(sequence: number, sourceHash: string, signal: AbortS
 	return data.nodes;
 }
 
-export function NativeEnfusionViewport({ connection, source, width, height, roots, selected, onSelect, onGeometryChange, resourceNamespaces }: {
+/** Renders a layout and downloads its frame, checking that both belong to the request. */
+async function RequestFrame(source: string, width: number, height: number, sessionId: string, signal: AbortSignal) {
+	const response = await fetch(`${NATIVE_ENDPOINT}/render`, {
+		method: "POST", headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ source, width, height }), cache: "no-store", signal
+	});
+	const data = await response.json() as NativeResponse;
+	if (!response.ok || data.nativeOnly !== true || data.status !== "ready" || !data.frame)
+		throw new Error(data.error || data.lastError || `Native service returned HTTP ${response.status}.`);
+	if (data.sessionId !== sessionId) throw new Error("Native renderer session changed. Retry native capture.");
+	if (data.frame.width !== width || data.frame.height !== height ||
+		!Number.isSafeInteger(data.frame.sequence) || !/^\/frame\/[0-9]+\.bmp$/.test(data.frame.url || ""))
+		throw new Error("Native service reported invalid frame metadata.");
+	const frameResponse = await fetch(`${NATIVE_ENDPOINT}${data.frame.url}`, { cache: "no-store", signal });
+	if (!frameResponse.ok) throw new Error(`Native frame unavailable (HTTP ${frameResponse.status}).`);
+	const bmp = await frameResponse.blob();
+	if (bmp.size < 54) throw new Error("Native frame is truncated.");
+	const header = new DataView(await bmp.slice(0, 26).arrayBuffer());
+	if (header.getUint16(0, true) !== 0x4d42 || header.getInt32(18, true) !== width || Math.abs(header.getInt32(22, true)) !== height)
+		throw new Error("Native frame header or dimensions do not match the requested viewport.");
+	return { frame: data.frame, bmp };
+}
+
+function GetLocalRect({ current, parentOrigin }: DragState): Rect {
+	return { x: current.x - parentOrigin.x, y: current.y - parentOrigin.y, width: current.width, height: current.height };
+}
+
+export function NativeEnfusionViewport({ connection, source, width, height, roots, selected, onSelect, onGeometryChange, onGeometryPreview, resourceNamespaces }: {
 	connection: NativeConnection;
 	source: string;
 	width: number;
@@ -137,6 +171,8 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 	selected: LayoutNode | null;
 	onSelect: (node: LayoutNode, additive?: boolean) => void;
 	onGeometryChange: (node: LayoutNode, parent: Rect, rect: Rect) => void;
+	/** Returns the layout source as it would be after the edit, without applying it. */
+	onGeometryPreview: (node: LayoutNode, parent: Rect, rect: Rect) => string;
 	resourceNamespaces: readonly string[];
 }) {
 	const connectionStatus = useSyncExternalStore(connection.subscribe, connection.getSnapshot);
@@ -155,6 +191,30 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 	const mountedRef = useRef(true);
 	const resourcesKey = JSON.stringify(resourceNamespaces);
 	const sourceKey = JSON.stringify([source, width, height, resourcesKey]);
+	const viewKey = JSON.stringify([width, height, resourcesKey]);
+	const viewKeyRef = useRef(viewKey);
+	viewKeyRef.current = viewKey;
+	// Set while a drag is being rendered live. It keeps the connection from treating
+	// those extra frames as an outside change to the verified one.
+	const liveRef = useRef<{ token: NativeCaptureToken | null; running: boolean; stopped: boolean }>({ token: null, running: false, stopped: false });
+	// Keeps the selection box in place between dropping a widget and measuring it again.
+	const [droppedRect, setDroppedRect] = useState<NativeRect | null>(null);
+	const [showBusy, setShowBusy] = useState(false);
+	const isBusy = preview.phase === "pending" || preview.phase === "rendering";
+
+	useEffect(() => {
+		if (!isBusy) { setShowBusy(false); return; }
+		const timer = window.setTimeout(() => setShowBusy(true), BUSY_NOTICE_DELAY_MS);
+		return () => window.clearTimeout(timer);
+	}, [isBusy]);
+
+	function ShowFrame(bmp: Blob): string {
+		const nextUrl = URL.createObjectURL(bmp);
+		// Revoke the previous URL only after the new image finishes loading.
+		if (imageUrlRef.current) pendingRevokeRef.current.push(imageUrlRef.current);
+		imageUrlRef.current = nextUrl;
+		return nextUrl;
+	}
 
 	useEffect(() => {
 		mountedRef.current = true;
@@ -208,32 +268,18 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 					const syncResult = await syncResponse.json() as { error?: string };
 					if (!syncResponse.ok) throw new Error(`Native resource preparation: ${syncResult.error || `HTTP ${syncResponse.status}`}`);
 					if (!isCurrent()) return;
-					const response = await fetch(`${NATIVE_ENDPOINT}/render`, {
-						method: "POST", headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({ source, width, height }), cache: "no-store", signal
-					});
-					const data = await response.json() as NativeResponse;
-					if (!isCurrent()) return;
-					if (!response.ok || data.nativeOnly !== true || data.status !== "ready" || !data.frame)
-						throw new Error(data.error || data.lastError || `Native service returned HTTP ${response.status}.`);
-					if (data.sessionId !== capture.sessionId) throw new Error("Native renderer session changed. Retry native capture.");
-					if (data.frame.width !== width || data.frame.height !== height ||
-						!Number.isSafeInteger(data.frame.sequence) || !/^\/frame\/[0-9]+\.bmp$/.test(data.frame.url || ""))
-						throw new Error("Native service reported invalid frame metadata.");
-					const frameResponse = await fetch(`${NATIVE_ENDPOINT}${data.frame.url}`, { cache: "no-store", signal });
-					if (!frameResponse.ok) throw new Error(`Native frame unavailable (HTTP ${frameResponse.status}).`);
-					const bmp = await frameResponse.blob();
-					if (bmp.size < 54) throw new Error("Native frame is truncated.");
-					const header = new DataView(await bmp.slice(0, 26).arrayBuffer());
-					if (header.getUint16(0, true) !== 0x4d42 || header.getInt32(18, true) !== width || Math.abs(header.getInt32(22, true)) !== height)
-						throw new Error("Native frame header or dimensions do not match the requested viewport.");
-					if (!isCurrent()) return;
-					const nextUrl = URL.createObjectURL(bmp);
-					// Revoke the previous URL only after the new image finishes loading.
-					if (imageUrlRef.current) pendingRevokeRef.current.push(imageUrlRef.current);
-					imageUrlRef.current = nextUrl;
-					renderedFrame = data.frame;
-					setPreview({ phase: "ready", message: `Native frame #${data.frame.sequence}`, frameUrl: nextUrl });
+					const { frame, bmp } = await RequestFrame(source, width, height, capture.sessionId, signal);
+					if (!isCurrent()) {
+						// A newer edit is already queued. This frame is still newer than the one on
+						// screen, so show it; its geometry is stale and stays unavailable.
+						if (mountedRef.current && connection.isCurrent(capture) && viewKeyRef.current === viewKey) {
+							const frameUrl = ShowFrame(bmp);
+							setPreview(previous => ({ ...previous, frameUrl }));
+						}
+						return;
+					}
+					renderedFrame = frame;
+					setPreview({ phase: "ready", message: `Native frame #${frame.sequence}`, frameUrl: ShowFrame(bmp) });
 				} catch (error) {
 					if (!isCurrent()) return;
 					const details = error instanceof Error ? error.message : String(error);
@@ -255,6 +301,7 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 					if (!isCurrent()) return;
 					if (!connection.completeCapture(capture, renderedFrame.sequence)) throw new Error("Native frame is no longer current. Retry native capture.");
 					setGeometry({ phase: "ready", message: `${rows.length} native hit rectangles`, rows, sourceKey, epoch: capture.epoch });
+					setDroppedRect(null);
 				} catch (error) {
 					if (isCurrent()) {
 						const message = `Native hit testing unavailable: ${error instanceof Error ? error.message : String(error)}. Check the unified native host and its matching geometry output.`;
@@ -290,8 +337,12 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 		}
 	}, [connectionStatus.epoch, connectionStatus.phase, connectionStatus.message, geometry.epoch]);
 
-	const canSelect = connectionStatus.phase === "connected" && geometry.epoch === connectionStatus.epoch && preview.phase === "ready" && geometry.phase === "ready" && geometry.sourceKey === sourceKey;
-	const identity = canSelect ? BuildNativeWidgetIdentityMap(roots, geometry.rows) : null;
+	const hasGeometry = connectionStatus.phase !== "disconnected" && geometry.epoch === connectionStatus.epoch && preview.phase === "ready" && geometry.phase === "ready" && geometry.sourceKey === sourceKey;
+	const canSelect = hasGeometry && connectionStatus.phase === "connected";
+	// Live drag frames put the connection in its rendering phase. The geometry measured
+	// before the drag still describes the committed source, so the drag stays valid.
+	const canEdit = canSelect || (hasGeometry && drag !== null);
+	const identity = canEdit ? BuildNativeWidgetIdentityMap(roots, geometry.rows) : null;
 	const selectedPath = identity && selected ? identity.bySourceNode.get(selected) : undefined;
 	const selectedRectangle = selectedPath ? geometry.rows.find(row => row.path === selectedPath) ?? null : null;
 	const selectedParent = selected ? FindSourceParent(roots, selected) : null;
@@ -300,7 +351,7 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 	const selectedNativeParentPath = selectedPath?.split(".").slice(0, -1).join(".") ?? "";
 	const parentIdentityVerified = !!selectedNativeParentPath && identity?.byNativePath.get(selectedNativeParentPath) === selectedParent;
 	const editableSelection = !!selectedRectangle && parentIdentityVerified && !managedSelection;
-	const displayedRect = drag && drag.sourceKey === sourceKey ? drag.current : selectedRectangle;
+	const displayedRect = drag && drag.sourceKey === sourceKey ? drag.current : selectedRectangle ?? (geometry.phase === "pending" || geometry.phase === "measuring" ? droppedRect : null);
 	const resizeHandles: DragMode[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 
 	function ToLayoutPoint(event: PointerEvent<HTMLDivElement>): { x: number; y: number } {
@@ -356,8 +407,12 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 		const next: DragState = {
 			pointerId: event.pointerId, mode: handle || "move", path: hit.path, sourceKey,
 			startX: point.x, startY: point.y, initial: { ...hit }, current: { ...hit },
-			parent: { x: 0, y: 0, width: parentRow.width, height: parentRow.height }
+			parent: { x: 0, y: 0, width: parentRow.width, height: parentRow.height },
+			node, parentOrigin: { x: parentRow.x, y: parentRow.y }
 		};
+		liveRef.current.token = null;
+		liveRef.current.stopped = false;
+		setDroppedRect(null);
 		setInteractionNote("");
 		dragRef.current = next;
 		setDrag(next);
@@ -372,6 +427,37 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 		const next = { ...active, current };
 		dragRef.current = next;
 		setDrag(next);
+		StartLiveFrames();
+	}
+
+	/** Renders the newest drag position after each finished frame, until the pointer rests. */
+	function StartLiveFrames() {
+		const live = liveRef.current;
+		if (live.running || live.stopped) return;
+		live.running = true;
+		const controller = new AbortController();
+		captureControllersRef.current.add(controller);
+		queueRef.current = queueRef.current.catch(() => undefined).then(async () => {
+			let rendered: NativeRect | null = null;
+			while (mountedRef.current) {
+				const active = dragRef.current;
+				if (!active || active.current === rendered) return;
+				live.token ??= connection.beginCapture();
+				const token = live.token;
+				if (!token || !connection.isCurrent(token)) { live.stopped = true; return; }
+				rendered = active.current;
+				const { bmp } = await RequestFrame(onGeometryPreview(active.node, active.parent, GetLocalRect(active)), width, height, token.sessionId, controller.signal);
+				if (!mountedRef.current || !dragRef.current || !connection.isCurrent(token)) return;
+				const frameUrl = ShowFrame(bmp);
+				setPreview(previous => ({ ...previous, frameUrl }));
+			}
+		}).catch(() => {
+			// The outline still follows the pointer, and the render after the drop reports any error.
+			live.stopped = true;
+		}).finally(() => {
+			live.running = false;
+			captureControllersRef.current.delete(controller);
+		});
 	}
 
 	function FinishDrag(event: PointerEvent<HTMLDivElement>, commit: boolean) {
@@ -380,19 +466,22 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 		dragRef.current = null;
 		setDrag(null);
 		if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-		if (!commit || active.sourceKey !== sourceKey || !canSelect) return;
+		if (liveRef.current.token) {
+			// The screen shows a preview, so render the real source even if nothing is committed.
+			// That capture replaces the live token; releasing it earlier would void the geometry.
+			liveRef.current.token = null;
+			setRevision(value => value + 1);
+		}
+		if (!commit || active.sourceKey !== sourceKey || !canEdit) return;
 		const node = identity?.byNativePath.get(active.path);
 		if (!node || IsManagedContainer(FindSourceParent(roots, node))) return;
 		const parentPathForIdentity = active.path.split(".").slice(0, -1).join(".");
 		if (identity?.byNativePath.get(parentPathForIdentity) !== FindSourceParent(roots, node)) return;
 		const { initial, current } = active;
 		if (initial.x === current.x && initial.y === current.y && initial.width === current.width && initial.height === current.height) return;
-		const parentPath = active.path.split(".").slice(0, -1).join(".");
-		const parentRow = geometry.rows.find(row => row.path === parentPath);
-		if (!parentRow) return;
+		setDroppedRect(current);
 		// The inverse geometry encoder expects parent-local coordinates, not absolute native screen coordinates.
-		const localRect: Rect = { x: current.x - parentRow.x, y: current.y - parentRow.y, width: current.width, height: current.height };
-		onGeometryChange(node, active.parent, localRect);
+		onGeometryChange(node, active.parent, GetLocalRect(active));
 	}
 
 	return (
@@ -418,7 +507,7 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 				const top = mode.includes("n") ? displayedRect.y : mode.includes("s") ? displayedRect.y + displayedRect.height : displayedRect.y + displayedRect.height / 2;
 				return <div key={mode} data-native-resize-handle={mode} style={{ position: "absolute", left: left - 5, top: top - 5, width: 10, height: 10, border: "1px solid #111", background: "#72c7ff", boxSizing: "border-box", cursor: `${mode}-resize` }} />;
 			})}
-			{preview.phase !== "ready" && (
+			{preview.phase !== "ready" && (!preview.frameUrl || preview.phase === "error" || showBusy) && (
 				<div role={preview.phase === "error" ? "alert" : "status"} style={preview.frameUrl
 					? { position: "absolute", top: 12, right: 12, zIndex: 8, maxWidth: 480, pointerEvents: "auto" }
 					: { boxSizing: "border-box", width: "100%", height: "100%", padding: 32, display: "flex", alignItems: "center", justifyContent: "center" }} >

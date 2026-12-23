@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The DESIGN view redraws through Enfusion while you drag or resize, and about half a second sooner after every other edit.
+- Added search by name or type to the hierarchy. Enter and Shift+Enter step through matches.
+- Added **Move to Top Level** to the hierarchy menu, which moves a widget directly under the layout root.
 - `LayoutStudio.cmd` starts the studio in one step and can add a desktop shortcut.
 - The launcher prepares new native preview files when DayZ or the preview host changes, and keeps the previous set if the new one cannot render.
 - Unloading a dependency now also removes its link from the staged native project, so the DESIGN view no longer resolves mods that are not loaded.

@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import type { LayoutNode } from "../model/LayoutTypes";
+import { FilterTree, GetWidgetDisplayName, type TreeFilter } from "./TreeSearch";
 
 interface ParentOption {
 	id: string;
@@ -25,14 +26,12 @@ interface WidgetTreeProps {
 
 interface TreeNodeProps extends Omit<WidgetTreeProps, "nodes"> {
 	node: LayoutNode;
+	/** The layout root this widget belongs to. */
+	root: LayoutNode;
+	filter: TreeFilter | null;
 }
 
 type DropZone = "before" | "inside" | "after";
-
-function GetWidgetDisplayName(node: LayoutNode): string {
-	const name = node.properties.find((property) => property.name.toLowerCase() === "name")?.value?.trim();
-	return name?.replace(/^"(.*)"$/, "$1") || node.name;
-}
 
 function GetParentLabel(label: string): { name: string; immediateParent: string; fullPath: string } {
 	const parts = label.split(" › ").map((part) => part.trim().replace(/^"(.*)"$/, "$1"));
@@ -53,7 +52,7 @@ function GetDropZone(event: DragEvent<HTMLButtonElement>): DropZone {
 	return "inside";
 }
 
-function TreeNode({ node, selected, selectedIds, onSelect, onReparent, onReorder, onGetParentOptions, onMove, onCopy, onPasteChild, onDuplicate, onDelete }: TreeNodeProps) {
+function TreeNode({ node, root, filter, selected, selectedIds, onSelect, onReparent, onReorder, onGetParentOptions, onMove, onCopy, onPasteChild, onDuplicate, onDelete }: TreeNodeProps) {
 	const [dropZone, setDropZone] = useState<DropZone | null>(null);
 	const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null);
 	const [parentPickerOpen, setParentPickerOpen] = useState(false);
@@ -64,6 +63,8 @@ function TreeNode({ node, selected, selectedIds, onSelect, onReparent, onReorder
 	const isPrimary = selected?.id === node.id;
 	const isSelected = selectedIds.includes(node.id);
 	const widgetLabel = GetWidgetDisplayName(node);
+	const isTopLevel = node === root || root.children.includes(node);
+	const visibleChildren = filter ? node.children.filter((child) => filter.visibleIds.has(child.id)) : node.children;
 
 	function CloseMenu() {
 		menuAnchorRef.current = null;
@@ -170,8 +171,8 @@ function TreeNode({ node, selected, selectedIds, onSelect, onReparent, onReorder
 	const buttonStyle = { display: "block", width: "100%", textAlign: "left" as const, padding: "9px 12px", border: "0", background: "transparent", color: "#e2e8f0", cursor: "pointer", font: "inherit" };
 
 	return (
-		<div className="tree-node" style={{ minWidth: 0 }}>
-			<div className={`${isPrimary ? "tree-row selected" : isSelected ? "tree-row multi-selected" : "tree-row"}${dropZone ? ` drop-${dropZone}` : ""}`} style={{ display: "flex", width: "100%", minWidth: 0, boxSizing: "border-box", overflow: "hidden" }}>
+		<div className="tree-node" data-tree-node={node.id} style={{ minWidth: 0 }}>
+			<div className={`${isPrimary ? "tree-row selected" : isSelected ? "tree-row multi-selected" : "tree-row"}${dropZone ? ` drop-${dropZone}` : ""}`} style={{ display: "flex", width: "100%", minWidth: 0, boxSizing: "border-box", overflow: "hidden", opacity: filter && !filter.matchIds.has(node.id) ? 0.55 : 1 }}>
 				<button
 					className="tree-row-main"
 					style={{ display: "flex", flex: "1 1 0", minWidth: 0, width: "100%", alignItems: "center", gap: 6, padding: "3px 6px", minHeight: 37, boxSizing: "border-box", overflow: "hidden", boxShadow: dropZone === "before" ? "inset 0 3px #55b4ff" : dropZone === "after" ? "inset 0 -3px #55b4ff" : undefined, backgroundColor: dropZone === "inside" ? "rgba(85, 180, 255, 0.16)" : undefined }}
@@ -192,9 +193,9 @@ function TreeNode({ node, selected, selectedIds, onSelect, onReparent, onReorder
 					</span>
 				</button>
 			</div>
-			{node.children.length > 0 && (
+			{visibleChildren.length > 0 && (
 				<div className="tree-children">
-					{node.children.map((child) => <TreeNode key={child.id} node={child} selected={selected} selectedIds={selectedIds} onSelect={onSelect} onReparent={onReparent} onReorder={onReorder} onGetParentOptions={onGetParentOptions} onMove={onMove} onCopy={onCopy} onPasteChild={onPasteChild} onDuplicate={onDuplicate} onDelete={onDelete} />)}
+					{visibleChildren.map((child) => <TreeNode key={child.id} node={child} root={root} filter={filter} selected={selected} selectedIds={selectedIds} onSelect={onSelect} onReparent={onReparent} onReorder={onReorder} onGetParentOptions={onGetParentOptions} onMove={onMove} onCopy={onCopy} onPasteChild={onPasteChild} onDuplicate={onDuplicate} onDelete={onDelete} />)}
 				</div>
 			)}
 			{menuPosition && createPortal(
@@ -202,6 +203,7 @@ function TreeNode({ node, selected, selectedIds, onSelect, onReparent, onReorder
 					<button role="menuitem" style={buttonStyle} onClick={() => { onMove(node.id, -1); CloseMenu(); }}>Move Up</button>
 					<button role="menuitem" style={buttonStyle} onClick={() => { onMove(node.id, 1); CloseMenu(); }}>Move Down</button>
 					<button role="menuitem" style={buttonStyle} onClick={() => { CloseMenu(); setParentTargetId(""); setSearch(""); setParentPickerOpen(true); }}>Move to Parent…</button>
+					<button role="menuitem" disabled={isTopLevel} title={isTopLevel ? "Already at the top level" : `Move directly under ${GetWidgetDisplayName(root)}`} style={{ ...buttonStyle, opacity: isTopLevel ? 0.45 : 1 }} onClick={() => { onReparent(node.id, root.id); CloseMenu(); }}>Move to Top Level</button>
 					<div style={{ borderTop: "1px solid #38434b", margin: "4px 0" }} />
 					<button role="menuitem" style={buttonStyle} onClick={() => { onCopy(node); CloseMenu(); }}>Copy</button>
 					<button role="menuitem" style={buttonStyle} onClick={() => { onPasteChild(node); CloseMenu(); }}>Paste Child</button>
@@ -240,6 +242,41 @@ function TreeNode({ node, selected, selectedIds, onSelect, onReparent, onReorder
 	);
 }
 
-export function WidgetTree(props: WidgetTreeProps) {
-	return <div>{props.nodes.map((node) => <TreeNode key={node.id} node={node} selected={props.selected} selectedIds={props.selectedIds} onSelect={props.onSelect} onReparent={props.onReparent} onReorder={props.onReorder} onGetParentOptions={props.onGetParentOptions} onMove={props.onMove} onCopy={props.onCopy} onPasteChild={props.onPasteChild} onDuplicate={props.onDuplicate} onDelete={props.onDelete} />)}</div>;
+export function WidgetTree({ nodes, ...props }: WidgetTreeProps) {
+	const [query, setQuery] = useState("");
+	const treeRef = useRef<HTMLDivElement>(null);
+	const filter = useMemo(() => FilterTree(nodes, query), [nodes, query]);
+	const selectedId = props.selected?.id;
+	const currentMatch = filter?.matches.findIndex((node) => node.id === selectedId) ?? -1;
+	const isFiltered = filter !== null;
+
+	// Clearing the search shows the whole tree again, so bring the chosen widget back into view.
+	useEffect(() => {
+		if (!isFiltered && selectedId)
+			treeRef.current?.querySelector(`[data-tree-node="${CSS.escape(selectedId)}"] > .tree-row`)?.scrollIntoView({ block: "nearest" });
+	}, [isFiltered]);
+
+	function OnSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+		if (event.key === "Escape") {
+			event.preventDefault();
+			setQuery("");
+		} else if (event.key === "Enter" && filter && filter.matches.length > 0) {
+			event.preventDefault();
+			const step = event.shiftKey ? -1 : 1;
+			const start = currentMatch < 0 && step < 0 ? 0 : currentMatch;
+			const next = filter.matches[(start + step + filter.matches.length) % filter.matches.length];
+			props.onSelect(next);
+			treeRef.current?.querySelector(`[data-tree-node="${CSS.escape(next.id)}"] > .tree-row`)?.scrollIntoView({ block: "nearest" });
+		}
+	}
+
+	return (
+		<div ref={treeRef}>
+			<div className="tree-search">
+				<input type="search" aria-label="Search widgets" placeholder="Search name or type…" title="Enter selects the next match, Shift+Enter the previous, Esc clears" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={OnSearchKeyDown} />
+				{filter && <span role="status">{filter.matches.length === 0 ? "No matches" : currentMatch >= 0 ? `${currentMatch + 1} of ${filter.matches.length}` : `${filter.matches.length} found`}</span>}
+			</div>
+			{nodes.filter((node) => !filter || filter.visibleIds.has(node.id)).map((node) => <TreeNode key={node.id} node={node} root={node} filter={filter} {...props} />)}
+		</div>
+	);
 }

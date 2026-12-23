@@ -1268,12 +1268,17 @@ export default function App() {
 		if (nextSource !== source) CommitStructuralEdit(nextSource);
 	}
 
-	function ChangeGeometry(node: LayoutNode, parent: Rect, rect: Rect) {
+	/** Source with a widget moved or resized; also used to preview a drag before it is committed. */
+	function BuildGeometrySource(node: LayoutNode, parent: Rect, rect: Rect) {
 		const geometry = RectToLayoutGeometry(node, parent, rect);
-		CommitSourceAwareEdit(node, PatchNodeProperties(source, node, [
+		return PatchNodeProperties(source, node, [
 			{ name: "position", rawValue: geometry.position },
 			{ name: "size", rawValue: geometry.size }
-		]));
+		]);
+	}
+
+	function ChangeGeometry(node: LayoutNode, parent: Rect, rect: Rect) {
+		CommitSourceAwareEdit(node, BuildGeometrySource(node, parent, rect));
 	}
 
 	function SelectNode(node: LayoutNode, additive = false) {
@@ -2291,7 +2296,7 @@ export default function App() {
 					<div ref={previewRef} className="preview-viewport" style={{ display: editorMode === "design" ? undefined : "none", minHeight: 0 }} onWheel={HandlePreviewWheel}>
 						<div className="canvas-stage" style={{ width: resolution.width * zoom, height: resolution.height * zoom }}>
 							<div className="scaled-canvas" style={{ width: resolution.width, height: resolution.height, transform: `scale(${zoom})` }}>
-								<NativeEnfusionViewport connection={nativeConnection} source={source} width={resolution.width} height={resolution.height} roots={document.roots} selected={selected} onSelect={SelectNode} resourceNamespaces={nativeResourceNamespaces} onGeometryChange={ChangeGeometry} />
+								<NativeEnfusionViewport connection={nativeConnection} source={source} width={resolution.width} height={resolution.height} roots={document.roots} selected={selected} onSelect={SelectNode} resourceNamespaces={nativeResourceNamespaces} onGeometryChange={ChangeGeometry} onGeometryPreview={BuildGeometrySource} />
 							</div>
 						</div>
 					</div>
