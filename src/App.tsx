@@ -22,6 +22,8 @@ import { useDependencyWorkspaces } from "./project/useDependencyWorkspaces";
 import { Eye, Grid2x2, Plus, Redo2, Scan, Undo2, X } from "lucide-react";
 import { Dialog } from "./components/Dialog";
 import { LayoutTabs } from "./components/LayoutTabs";
+import { RecoveryOffer } from "./components/RecoveryOffer";
+import { DeleteRecovery, LoadAbandonedRecoveries, RequestAccess, SaveRecovery, type RecoverySession } from "./project/RecoveryStore";
 import { FindOpenTab, GetTabFolder, IsTabDirty, type LayoutTab } from "./model/LayoutTab";
 import { ProblemsPanel } from "./components/ProblemsPanel";
 import { EncodeImageToEdds, type EddsPixelFormat } from "./project/EddsEncoder";
@@ -635,6 +637,7 @@ const sampleLayout = `FrameWidgetClass SampleRoot {
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 2.5;
 const DEFAULT_ZOOM = 0.5;
+const RECOVERY_DELAY_MS = 500;
 const DEFAULT_LEFT_WIDTH = 280;
 const DEFAULT_RIGHT_WIDTH = 344;
 const DEFAULT_PROJECT_HEIGHT = 320;
@@ -964,6 +967,13 @@ export default function App() {
 	const [activeTabId, setActiveTabId] = useState<string | null>(null);
 	const [closingTabId, setClosingTabId] = useState<string | null>(null);
 	const [discardRequest, setDiscardRequest] = useState<{ names: string[]; resolve: (discard: boolean) => void } | null>(null);
+	const [recoveries, setRecoveries] = useState<RecoverySession[]>([]);
+	const [restoring, setRestoring] = useState(false);
+	const [discardingRecovery, setDiscardingRecovery] = useState<RecoverySession | null>(null);
+	const [recoveryNotes, setRecoveryNotes] = useState<string[]>([]);
+	const [recoveryError, setRecoveryError] = useState<string | null>(null);
+	/** Folder of the open project, also when only part of it could be read. */
+	const projectSourceHandleRef = useRef<any>(null);
 	const tabsRef = useRef<LayoutTab[]>([]);
 	const openQueueRef = useRef<Promise<void>>(Promise.resolve());
 	const activeTabIdRef = useRef<string | null>(null);
@@ -1042,6 +1052,90 @@ export default function App() {
 		window.addEventListener("beforeunload", OnBeforeUnload);
 		return () => window.removeEventListener("beforeunload", OnBeforeUnload);
 	}, [hasUnsavedTabs]);
+
+	async function BackUpUnsavedTabs() {
+		const live = liveRef.current;
+		const layouts = tabsRef.current
+			.map((tab) => live && tab.id === activeTabIdRef.current ? { ...live, savedSource: savedSourceRef.current, fileHandle: currentFileHandleRef.current } : tab)
+			.filter(IsTabDirty)
+			.map(({ fileName: name, projectPath, source: text, savedSource, fileHandle }) => ({ fileName: name, projectPath, source: text, savedSource, fileHandle }));
+		try {
+			await SaveRecovery({ projectName: project?.name ?? null, projectHandle: projectSourceHandleRef.current, layouts });
+			setRecoveryError(null);
+		} catch (error) {
+			setRecoveryError(error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	useEffect(() => {
+		const timer = setTimeout(() => void BackUpUnsavedTabs(), RECOVERY_DELAY_MS);
+		// Closing or hiding the window must not wait for the timer.
+		function OnHide() {
+			if (window.document.visibilityState === "hidden")
+				void BackUpUnsavedTabs();
+		}
+		window.document.addEventListener("visibilitychange", OnHide);
+		return () => { clearTimeout(timer); window.document.removeEventListener("visibilitychange", OnHide); };
+	}, [source, dirty, tabs, activeTabId, project]);
+
+	useEffect(() => {
+		if (workspaceStarted)
+			return;
+		let cancelled = false;
+		LoadAbandonedRecoveries().then(
+			(sessions) => { if (!cancelled) setRecoveries(sessions); },
+			(error) => { if (!cancelled) setRecoveryError(error instanceof Error ? error.message : String(error)); }
+		);
+		return () => { cancelled = true; };
+	}, [workspaceStarted]);
+
+	async function RestoreRecovery(session: RecoverySession) {
+		setRestoring(true);
+		try {
+			const notes: string[] = [];
+			const projectOpened = !!session.projectHandle && await RequestAccess(session.projectHandle) && await OpenProjectDirectory(session.projectHandle, false);
+			for (const layout of session.layouts) {
+				const projectHandle = projectOpened && layout.projectPath ? projectFileHandlesRef.current.get(layout.projectPath.toLowerCase()) : null;
+				const handle = projectHandle ?? layout.fileHandle;
+				let onDisk: string | null = null;
+				if (handle && await RequestAccess(handle)) {
+					try { onDisk = await (await handle.getFile()).text(); }
+					catch { /* Moved or deleted since: restored as a copy below. */ }
+				}
+				const isCurrent = onDisk !== null && (onDisk === layout.savedSource || onDisk === layout.source);
+				if (isCurrent) {
+					AddTab({ ...CreateTab(layout.fileName, layout.source, projectOpened ? layout.projectPath : null, handle), savedSource: onDisk! });
+					continue;
+				}
+				// Never point Save at a file that no longer matches what was being edited.
+				const copyName = handle ? layout.fileName.replace(/(\.layout)?$/i, ".recovered.layout") : layout.fileName;
+				AddTab({ ...CreateTab(copyName, layout.source), savedSource: "" });
+				if (handle)
+					notes.push(`${layout.fileName} ${onDisk === null ? "could not be opened from disk" : "changed on disk after these edits"}, so your version is open as ${copyName}. Saving it exports a separate file.`);
+			}
+			// The old backup goes only once the restored tabs have one of their own.
+			await SaveRecovery({
+				projectName: session.projectName, projectHandle: projectOpened ? session.projectHandle : null,
+				layouts: tabsRef.current.filter(IsTabDirty).map(({ fileName: name, projectPath, source: text, savedSource, fileHandle }) => ({ fileName: name, projectPath, source: text, savedSource, fileHandle }))
+			});
+			await DeleteRecovery(session.id);
+			setRecoveryNotes(notes);
+		} catch (error) {
+			setRecoveryError(error instanceof Error ? error.message : String(error));
+		} finally {
+			setRestoring(false);
+		}
+	}
+
+	async function DiscardRecovery(session: RecoverySession) {
+		setDiscardingRecovery(null);
+		try {
+			await DeleteRecovery(session.id);
+			setRecoveries((items) => items.filter((item) => item.id !== session.id));
+		} catch (error) {
+			setRecoveryError(error instanceof Error ? error.message : String(error));
+		}
+	}
 
 	function UpdateTabs(next: LayoutTab[]) {
 		tabsRef.current = next;
@@ -1170,9 +1264,11 @@ export default function App() {
 	}
 
 	/** Open layouts belong to one project, so a new project starts with its own tabs. */
-	async function StartProjectTabs(nextProject: ProjectWorkspaceModel) {
+	async function StartProjectTabs(nextProject: ProjectWorkspaceModel, openFirst = true) {
 		UpdateTabs([]);
 		SetActiveTab(null);
+		if (!openFirst)
+			return;
 		const firstLayout = nextProject.files.find((file) => file.extension === ".layout");
 		if (firstLayout)
 			await OpenFile(firstLayout.file, firstLayout.path, projectFileHandlesRef.current.get(firstLayout.path.toLowerCase()) ?? null);
@@ -1251,6 +1347,7 @@ export default function App() {
 			setPartialProjectMode(false);
 			projectFileHandlesRef.current = new Map();
 			projectDirectoryHandleRef.current = null;
+			projectSourceHandleRef.current = null;
 			setProject(nextProject);
 			setWorkspaceStarted(true);
 			void dependencies.BeginProject(null);
@@ -1815,9 +1912,18 @@ export default function App() {
 			return;
 		}
 		try {
-			const directoryHandle = await picker({ mode: "readwrite" });
+			await OpenProjectDirectory(await picker({ mode: "readwrite" }));
+		} catch (error) {
+			if ((error as DOMException)?.name !== "AbortError")
+				setParseError(error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	/** Returns whether the project is open. Failures are shown to the user here. */
+	async function OpenProjectDirectory(directoryHandle: any, openFirst = true): Promise<boolean> {
+		try {
 			if (!await ConfirmCloseAllTabs())
-				return;
+				return false;
 			setTextureProgress((previous) => ({ ...previous, project: null }));
 			setProjectLoading(true);
 			const collected = await CollectDirectoryFiles(directoryHandle, directoryHandle.name || "Project", false, true);
@@ -1829,19 +1935,21 @@ export default function App() {
 			// and index refresh must not write against an incomplete root.
 			projectFileHandlesRef.current = collected.handles;
 			projectDirectoryHandleRef.current = collected.partialRoot ? null : directoryHandle;
+			projectSourceHandleRef.current = directoryHandle;
 			setPartialProjectMode(collected.partialRoot);
 			setProject(nextProject);
 			setWorkspaceStarted(true);
 			void dependencies.BeginProject(directoryHandle);
-			await StartProjectTabs(nextProject);
+			await StartProjectTabs(nextProject, openFirst);
 			if (collected.partialRoot) {
 				const warning = `PARTIAL PROJECT ROOT: ${nextProject.files.length} accessible files recovered; ${collected.skipped.length} enumeration warning(s). Individual recovered layouts may be saved; project-wide writes are disabled.`;
 				console.warn("[NIH Layout Studio][ProjectImport] stage=partial-root-committed", { root: directoryHandle.name, files: nextProject.files.length, skipped: collected.skipped, warning });
 				setParseError(warning);
 			}
+			return true;
 		} catch (error) {
-			if ((error as DOMException)?.name !== "AbortError")
-				setParseError(error instanceof Error ? error.message : String(error));
+			setParseError(error instanceof Error ? error.message : String(error));
+			return false;
 		} finally {
 			setProjectLoading(false);
 		}
@@ -2423,6 +2531,7 @@ export default function App() {
 							<div className="welcome-card">
 								<header className="welcome-card-header"><h1>Open a project or layout</h1></header>
 								<div className="welcome-card-body">
+								{recoveries.length > 0 && <RecoveryOffer sessions={recoveries} busy={restoring} onRestore={(session) => void RestoreRecovery(session)} onDiscard={setDiscardingRecovery} />}
 								<p className="welcome-intro">Work directly with your existing DayZ mod workspace. Files stay on your device.</p>
 								<div className="welcome-actions">
 									<button className="welcome-action primary" onClick={() => void OpenLocalProject()} disabled={projectLoading || !sourceAccessSupported} title={!sourceAccessSupported ? "Source mode requires the File System Access API. Use Project Upload instead." : undefined}>
@@ -2536,6 +2645,7 @@ export default function App() {
 				<span>{widgetCount} widget{widgetCount === 1 ? "" : "s"}</span>
 				<span>{selectedIds.length > 1 ? `${selectedIds.length} selected` : selected ? `${GetWidgetDisplayName(selected)} · ${selected.type}` : "No widget selected"}</span>
 				<span className="nih-statusbar-spacer" />
+				{recoveryError && <span className="nih-status-warning" title={recoveryError}>Crash recovery unavailable</span>}
 				{dirty && <span className="nih-status-warning">Unsaved changes</span>}
 				{problemCount > 0 && workspaceStarted && <button className="nih-statusbar-button nih-status-warning" title="Show problems" onClick={() => { if (editorMode === "code") setSourceTab("problems"); else setProblemsOpen((value) => !value); }}>▲&nbsp; {problemCount} problem{problemCount === 1 ? "" : "s"}</button>}
 				<span className={`nih-statusbar-validation ${parseError ? "is-bad" : ""}`}>{parseError ? "✕  Source needs review" : "✓  Layout parsed"}</span>
@@ -2575,6 +2685,25 @@ export default function App() {
 				</Dialog>
 			)}
 
+			{discardingRecovery && (
+				<Dialog
+					title="Discard unsaved work?"
+					hint="Esc to cancel"
+					onClose={() => setDiscardingRecovery(null)}
+					footer={<>
+						<button onClick={() => setDiscardingRecovery(null)}>Cancel</button>
+						<button className="danger" onClick={() => void DiscardRecovery(discardingRecovery)}>Discard</button>
+					</>}
+				>
+					<p className="nih-dialog-subtitle">These unsaved versions are deleted for good. The files on disk are not touched.</p>
+					<ul className="nih-unsaved-list">{discardingRecovery.layouts.map((layout, index) => <li key={index}>{layout.fileName}</li>)}</ul>
+				</Dialog>
+			)}
+			{recoveryNotes.length > 0 && (
+				<Dialog title="Restored as separate copies" onClose={() => setRecoveryNotes([])} footer={<button className="primary" onClick={() => setRecoveryNotes([])}>OK</button>}>
+					{recoveryNotes.map((note, index) => <p className="nih-dialog-subtitle" key={index}>{note}</p>)}
+				</Dialog>
+			)}
 			{closingTabId && (
 				<Dialog
 					title="Save changes?"

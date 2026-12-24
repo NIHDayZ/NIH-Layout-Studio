@@ -51,6 +51,10 @@ Projects and layouts open from **File**. Dependency mods and vanilla GUI resourc
 
 Each layout opens in its own tab above the canvas, with its own undo history. A dot marks unsaved changes. Close a tab with its × or the middle mouse button. Opening a different project closes the open tabs, after asking about any unsaved ones.
 
+### Recovering unsaved work
+
+Unsaved layouts are backed up in this browser about half a second after each change. If the studio closes before you save, the welcome screen lists them under **Unsaved work**. **Restore** reopens the project and the layouts, and may ask for access to the folder again. Undo history is not kept. Backups are removed when you save, close the tab without saving, or choose **Discard**. Clearing the browser's site data also removes them.
+
 ### Source mode
 
 Use Source mode when you work on a real project folder and want **Save** and **Reload** to act on the actual files.

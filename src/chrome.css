@@ -444,6 +444,11 @@ input[type="file"]::file-selector-button {
 .welcome-action span { color: var(--nih-subtext); font-size: 11px; font-weight: 400; }
 .welcome-action.primary, .welcome-action.primary:hover:not(:disabled) { border-color: var(--nih-accent); background: var(--nih-selected); color: var(--nih-accent-hover); }
 .welcome-section-label { color: var(--nih-subtext); font-size: 10px; font-weight: 600; text-transform: uppercase; }
+.welcome-recovery { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-left: 3px solid var(--nih-warning); background: var(--nih-bg); }
+.welcome-recovery-row { display: flex; align-items: center; gap: 8px; }
+.welcome-recovery-row > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.welcome-recovery-row strong { display: block; font-weight: 500; }
+.welcome-recovery-row span { color: var(--nih-subtext); font-size: 11px; }
 .welcome-resource-section { display: flex; flex-direction: column; gap: 10px; padding: 16px; background: var(--nih-bg); color: var(--nih-subtext); font-size: 11px; }
 .welcome-resource-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .welcome-card-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 24px; background: var(--nih-secondary); color: var(--nih-muted); font-size: 10px; }

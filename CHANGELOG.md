@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Unsaved layouts are backed up in the browser while you work. After a crash the welcome screen offers to restore them, and reopens their project. A file that changed on disk since is never overwritten: your version opens as a separate copy.
 - Layout tabs: several layouts can be open at once, each with its own source, selection, undo history and unsaved mark. A file that is already open is shown again instead of opened twice.
 - Opening another layout no longer discards unsaved changes. Closing an unsaved tab, opening another project, or leaving the page asks first.
 - A standalone layout now opens beside the current project instead of closing the project.
