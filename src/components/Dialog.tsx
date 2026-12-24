@@ -10,12 +10,13 @@ interface DialogProps {
 	/** While busy the dialog cannot be dismissed. */
 	busy?: boolean;
 	hint?: string;
+	wide?: boolean;
 	footer: ReactNode;
 	children: ReactNode;
 	onClose: () => void;
 }
 
-export function Dialog({ title, subtitle, label, busy = false, hint = "Esc to close", footer, children, onClose }: DialogProps) {
+export function Dialog({ title, subtitle, label, busy = false, hint = "Esc to close", wide = false, footer, children, onClose }: DialogProps) {
 	const dialogRef = useRef<HTMLDivElement>(null);
 
 	useEffect(() => {
@@ -32,7 +33,7 @@ export function Dialog({ title, subtitle, label, busy = false, hint = "Esc to cl
 		<div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
 			<div
 				ref={dialogRef}
-				className="nih-dialog"
+				className={`nih-dialog${wide ? " wide" : ""}`}
 				role="dialog"
 				aria-modal="true"
 				aria-label={label ?? title}

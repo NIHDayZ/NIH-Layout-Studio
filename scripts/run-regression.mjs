@@ -20,6 +20,7 @@ const required = [
 	'test:imageset',
 	'test:dependencies',
 	'test:tree-search',
+	'test:image-search',
 	'test:smart-guides',
 	'test:widget-census',
 ];

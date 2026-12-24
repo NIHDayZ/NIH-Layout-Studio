@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LayoutNode, LayoutProperty } from "../model/LayoutTypes";
 import type { ResolvedImageResource } from "../project/ProjectTypes";
+import { ImagePicker, ImageThumbnail } from "./ImagePicker";
 import { FindWidgetPropertySchema, GetWidgetSchema, type WidgetPropertySchema } from "../schema/WidgetSchema";
 import { ClassifyWidgetProperties, type WidgetPropertyCatalog } from "../metadata/WidgetPropertyMetadata";
 
@@ -179,25 +180,12 @@ function ParseImageReference(rawValue: string) {
 	return { setName: match[1].trim(), imageName: match[2].trim().replace(/^"|"$/g, "") };
 }
 
-function ImagePreview({ preview }: { preview?: ResolvedImageResource }) {
-	if (!preview)
-		return <div className="image-resource-preview missing">?</div>;
-	const width = Math.max(1, preview.width);
-	const height = Math.max(1, preview.height);
-	const atlasWidth = Math.max(width, preview.atlasWidth);
-	const atlasHeight = Math.max(height, preview.atlasHeight);
-	const xDenom = Math.max(1, atlasWidth - width);
-	const yDenom = Math.max(1, atlasHeight - height);
-	return (
-		<div
-			className="image-resource-preview"
-			style={{
-				backgroundImage: `url(${preview.url})`,
-				backgroundSize: `${(atlasWidth / width) * 100}% ${(atlasHeight / height) * 100}%`,
-				backgroundPosition: `${(preview.x / xDenom) * 100}% ${(preview.y / yDenom) * 100}%`
-			}}
-		/>
-	);
+function IsImageProperty(lowerCaseName: string) {
+	return /^image[0-7]$/.test(lowerCaseName);
+}
+
+function FormatImageReference(setName: string, imageName: string) {
+	return QuoteLayoutString(`set:${setName} image:${imageName}`);
 }
 
 function ImageSetValueEditor({ property, options, onCommit }: { property: LayoutProperty; options: ImageSetResourceOption[]; onCommit: (value: string) => void }) {
@@ -208,6 +196,7 @@ function ImageSetValueEditor({ property, options, onCommit }: { property: Layout
 	const [manualValue, setManualValue] = useState(StripLayoutQuotes(property.rawValue));
 	const [setName, setSetName] = useState(matchedSet?.setName ?? "");
 	const [imageName, setImageName] = useState(matchedImage?.name ?? "");
+	const [pickerOpen, setPickerOpen] = useState(false);
 
 	useEffect(() => {
 		const nextParsed = ParseImageReference(property.rawValue);
@@ -226,13 +215,13 @@ function ImageSetValueEditor({ property, options, onCommit }: { property: Layout
 	const activeImage = activeSet?.images.find((image) => image.name === imageName);
 	function Commit(setValue: string, imageValue: string) {
 		if (setValue && imageValue)
-			onCommit(QuoteLayoutString(`set:${setValue} image:${imageValue}`));
+			onCommit(FormatImageReference(setValue, imageValue));
 	}
 
 	return (
 		<div className="image-property-editor">
 			<div className="image-picker-top">
-				<ImagePreview preview={activeImage?.preview} />
+				<button className="image-preview-button" title="Choose image" aria-label={`Choose image for ${property.name}`} onClick={() => setPickerOpen(true)}><ImageThumbnail preview={activeImage?.preview} size={44} /></button>
 				<div className="image-picker-selects">
 					<select
 						className="property-select"
@@ -280,6 +269,19 @@ function ImageSetValueEditor({ property, options, onCommit }: { property: Layout
 							onCommit(QuoteLayoutString(manualValue));
 					}}
 					onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+				/>
+			)}
+			<button className="image-browse-button" onClick={() => setPickerOpen(true)}>Browse images…</button>
+			{pickerOpen && (
+				<ImagePicker
+					options={options}
+					current={matchedSet && matchedImage ? { setName: matchedSet.setName, imageName: matchedImage.name } : null}
+					onClose={() => setPickerOpen(false)}
+					onPick={(choice) => {
+						setPickerOpen(false);
+						if (choice.setName !== matchedSet?.setName || choice.imageName !== matchedImage?.name)
+							onCommit(FormatImageReference(choice.setName, choice.imageName));
+					}}
 				/>
 			)}
 			<ResourceProvenance source={!manual && activeImage ? activeSet?.source : undefined} sourceLabel={activeSet?.sourceLabel} fallback="Image not matched in loaded resources · raw reference preserved" />
@@ -493,7 +495,7 @@ function PropertyValueEditor({ property, widgetType, fontOptions, imageSetOption
 		return <StyleValueEditor property={property} widgetType={widgetType} options={styleOptions} onCommit={onCommit} />;
 	if (name === "font")
 		return <FontValueEditor property={property} options={fontOptions} onCommit={onCommit} />;
-	if (/^image[0-7]$/.test(name))
+	if (IsImageProperty(name))
 		return <ImageSetValueEditor property={property} options={imageSetOptions} onCommit={onCommit} />;
 	if (schema?.editor === "color" || name === "color" || name === "shadow color" || name === "outline color" || name === "text color")
 		return <ColorValueEditor property={property} onCommit={onCommit} />;
@@ -513,6 +515,7 @@ function PendingKnownPropertyValueEditor({
 	value,
 	onChange,
 	fontOptions,
+	imageSetOptions,
 	styleOptions
 }: {
 	propertyName: string;
@@ -520,8 +523,10 @@ function PendingKnownPropertyValueEditor({
 	value: string;
 	onChange: (value: string) => void;
 	fontOptions: FontResourceOption[];
+	imageSetOptions: ImageSetResourceOption[];
 	styleOptions: StyleResourceOption[];
 }) {
+	const [pickerOpen, setPickerOpen] = useState(false);
 	const normalizedName = propertyName.toLowerCase();
 
 	if (normalizedName === "style") {
@@ -555,6 +560,16 @@ function PendingKnownPropertyValueEditor({
 					{fontOptions.some((option) => option.source === "vanilla") && <optgroup label="Vanilla DayZ fonts">{fontOptions.filter((option) => option.source === "vanilla").map((option) => <option key={`vanilla:${option.value}`} value={option.value}>{option.label.replace(/ — Vanilla$/, "")}</option>)}</optgroup>}
 				</select>
 				<span className="font-option-hint">{fontOptions.length} resolved fonts</span>
+			</div>
+		);
+	}
+
+	if (IsImageProperty(normalizedName) && imageSetOptions.length > 0) {
+		return (
+			<div className="known-property-resource-editor">
+				<input placeholder="value" value={value} onChange={(event) => onChange(event.target.value)} />
+				<button onClick={() => setPickerOpen(true)}>Browse images…</button>
+				{pickerOpen && <ImagePicker options={imageSetOptions} current={null} onClose={() => setPickerOpen(false)} onPick={(choice) => { setPickerOpen(false); onChange(FormatImageReference(choice.setName, choice.imageName)); }} />}
 			</div>
 		);
 	}
@@ -667,6 +682,7 @@ export function PropertyInspector({ node, onRename, onPropertyChange, onAddPrope
 						value={newValue}
 						onChange={setNewValue}
 						fontOptions={fontOptions}
+						imageSetOptions={imageSetOptions}
 						styleOptions={styleOptions}
 					/>
 					<button disabled={!newName.trim() || ((newName.toLowerCase() === "style" || newName.toLowerCase() === "font") && !newValue.trim())} onClick={() => {

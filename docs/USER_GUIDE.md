@@ -55,6 +55,10 @@ Each layout opens in its own tab above the canvas, with its own undo history. A 
 
 Unsaved layouts are backed up in this browser about half a second after each change. If the studio closes before you save, the welcome screen lists them under **Unsaved work**. **Restore** reopens the project and the layouts, and may ask for access to the folder again. Undo history is not kept. Backups are removed when you save, close the tab without saving, or choose **Discard**. Clearing the browser's site data also removes them.
 
+### Choosing images
+
+Select an ImageWidget and click its thumbnail or **Browse images…**. Search by image or imageset name, or pick an imageset on the left. Double-click an image, or select it and press **Use image**. Images come from the project, its dependency mods and vanilla GUI, so load those first. A **?** means the texture is not loaded or could not be read; the image can still be used.
+
 ### Source mode
 
 Use Source mode when you work on a real project folder and want **Save** and **Reload** to act on the actual files.

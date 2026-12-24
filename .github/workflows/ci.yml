@@ -53,6 +53,8 @@ jobs:
 
       - name: Hierarchy search tests
         run: npm run test:tree-search
+      - name: Image search tests
+        run: npm run test:image-search
 
       - name: Smart guide tests
         run: npm run test:smart-guides

@@ -662,8 +662,6 @@ body.resizing-panels {
 .image-property-editor { min-width:0; display:flex; flex-direction:column; gap:5px; }
 .image-picker-top { display:flex; align-items:flex-start; gap:6px; min-width:0; }
 .image-picker-selects { flex:1; min-width:0; display:flex; flex-direction:column; gap:4px; }
-.image-resource-preview { width:34px; height:34px; flex:0 0 34px; border:1px solid #2a3947; border-radius:3px; background-repeat:no-repeat; background-color:#071019; image-rendering:auto; }
-.image-resource-preview.missing { display:flex; align-items:center; justify-content:center; color:#5f7589; font-family:"Cascadia Code",Consolas,monospace; }
 .color-property-editor { min-width:0; display:flex; flex-direction:column; gap:5px; }
 .rgba-inputs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:3px; }
 .rgba-inputs label { display:flex; flex-direction:column; gap:2px; min-width:0; color:var(--nih-muted); font-size:8px; text-align:center; }
