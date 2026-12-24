@@ -1,6 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
+import { ChevronRight } from "lucide-react";
 import type { LayoutNode } from "../model/LayoutTypes";
+import { Dialog } from "./Dialog";
 import { FilterTree, GetWidgetDisplayName, type TreeFilter } from "./TreeSearch";
 
 interface ParentOption {
@@ -10,6 +12,7 @@ interface ParentOption {
 }
 
 interface WidgetTreeProps {
+	widgetCount: number;
 	nodes: LayoutNode[];
 	selected: LayoutNode | null;
 	selectedIds: string[];
@@ -24,11 +27,16 @@ interface WidgetTreeProps {
 	onDelete: (node: LayoutNode) => void;
 }
 
-interface TreeNodeProps extends Omit<WidgetTreeProps, "nodes"> {
+interface TreeNodeProps extends Omit<WidgetTreeProps, "nodes" | "widgetCount"> {
 	node: LayoutNode;
 	/** The layout root this widget belongs to. */
 	root: LayoutNode;
 	filter: TreeFilter | null;
+	depth: number;
+	/** Name path from the root. Node ids change on every parse, so folding follows names. */
+	path: string;
+	collapsedPaths: ReadonlySet<string>;
+	onToggle: (path: string) => void;
 }
 
 type DropZone = "before" | "inside" | "after";
@@ -52,7 +60,7 @@ function GetDropZone(event: DragEvent<HTMLButtonElement>): DropZone {
 	return "inside";
 }
 
-function TreeNode({ node, root, filter, selected, selectedIds, onSelect, onReparent, onReorder, onGetParentOptions, onMove, onCopy, onPasteChild, onDuplicate, onDelete }: TreeNodeProps) {
+function TreeNode({ node, root, filter, depth, path, collapsedPaths, onToggle, selected, selectedIds, onSelect, onReparent, onReorder, onGetParentOptions, onMove, onCopy, onPasteChild, onDuplicate, onDelete }: TreeNodeProps) {
 	const [dropZone, setDropZone] = useState<DropZone | null>(null);
 	const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null);
 	const [parentPickerOpen, setParentPickerOpen] = useState(false);
@@ -65,6 +73,8 @@ function TreeNode({ node, root, filter, selected, selectedIds, onSelect, onRepar
 	const widgetLabel = GetWidgetDisplayName(node);
 	const isTopLevel = node === root || root.children.includes(node);
 	const visibleChildren = filter ? node.children.filter((child) => filter.visibleIds.has(child.id)) : node.children;
+
+	const expanded = filter !== null || !collapsedPaths.has(path);
 
 	function CloseMenu() {
 		menuAnchorRef.current = null;
@@ -168,14 +178,15 @@ function TreeNode({ node, root, filter, selected, selectedIds, onSelect, onRepar
 		const name = GetParentLabel(target.label).name.toLocaleLowerCase();
 		targetNameCounts.set(name, (targetNameCounts.get(name) ?? 0) + 1);
 	}
-	const buttonStyle = { display: "block", width: "100%", textAlign: "left" as const, padding: "9px 12px", border: "0", background: "transparent", color: "#e2e8f0", cursor: "pointer", font: "inherit" };
 
 	return (
-		<div className="tree-node" data-tree-node={node.id} style={{ minWidth: 0 }}>
-			<div className={`${isPrimary ? "tree-row selected" : isSelected ? "tree-row multi-selected" : "tree-row"}${dropZone ? ` drop-${dropZone}` : ""}`} style={{ display: "flex", width: "100%", minWidth: 0, boxSizing: "border-box", overflow: "hidden", opacity: filter && !filter.matchIds.has(node.id) ? 0.55 : 1 }}>
+		<div className="tree-node" data-tree-node={node.id}>
+			<div className={`tree-row${isPrimary ? " selected" : isSelected ? " multi-selected" : ""}${dropZone ? ` drop-${dropZone}` : ""}${filter && !filter.matchIds.has(node.id) ? " filtered-context" : ""}`} style={{ "--tree-depth": depth } as CSSProperties}>
+				{visibleChildren.length > 0
+					? <button className="tree-toggle" aria-label={`${expanded ? "Collapse" : "Expand"} ${widgetLabel}`} aria-expanded={expanded} disabled={filter !== null} onClick={() => onToggle(path)}><ChevronRight size={13} /></button>
+					: <span className="tree-toggle-spacer" />}
 				<button
 					className="tree-row-main"
-					style={{ display: "flex", flex: "1 1 0", minWidth: 0, width: "100%", alignItems: "center", gap: 6, padding: "3px 6px", minHeight: 37, boxSizing: "border-box", overflow: "hidden", boxShadow: dropZone === "before" ? "inset 0 3px #55b4ff" : dropZone === "after" ? "inset 0 -3px #55b4ff" : undefined, backgroundColor: dropZone === "inside" ? "rgba(85, 180, 255, 0.16)" : undefined }}
 					draggable
 					onClick={(event) => onSelect(node, event.ctrlKey || event.metaKey)}
 					onContextMenu={OpenMenu}
@@ -187,62 +198,73 @@ function TreeNode({ node, root, filter, selected, selectedIds, onSelect, onRepar
 					onDrop={Drop}
 					title={`${widgetLabel} · ${node.type.replace(/Class$/, "")} · Right-click for actions; top/bottom drop to reorder; center drop to reparent.`}
 				>
-					<span style={{ display: "flex", flex: "1 1 0", minWidth: 0, flexDirection: "column", textAlign: "left", gap: 1 }}>
-						<span className="tree-name" style={{ display: "block", width: "100%", minWidth: 0, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis", lineHeight: "16px", fontSize: 12 }}>{widgetLabel}</span>
-						<span style={{ display: "block", color: "#91a0ad", fontSize: 10, lineHeight: "12px", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>{node.type.replace(/Class$/, "")}</span>
-					</span>
+					<span className="tree-name">{widgetLabel}</span>
+					<span className="tree-type">{node.type.replace(/Class$/, "")}</span>
 				</button>
 			</div>
-			{visibleChildren.length > 0 && (
+			{expanded && visibleChildren.length > 0 && (
 				<div className="tree-children">
-					{visibleChildren.map((child) => <TreeNode key={child.id} node={child} root={root} filter={filter} selected={selected} selectedIds={selectedIds} onSelect={onSelect} onReparent={onReparent} onReorder={onReorder} onGetParentOptions={onGetParentOptions} onMove={onMove} onCopy={onCopy} onPasteChild={onPasteChild} onDuplicate={onDuplicate} onDelete={onDelete} />)}
+					{visibleChildren.map((child) => <TreeNode key={child.id} node={child} root={root} filter={filter} depth={depth + 1} path={`${path}/${child.name}`} collapsedPaths={collapsedPaths} onToggle={onToggle} selected={selected} selectedIds={selectedIds} onSelect={onSelect} onReparent={onReparent} onReorder={onReorder} onGetParentOptions={onGetParentOptions} onMove={onMove} onCopy={onCopy} onPasteChild={onPasteChild} onDuplicate={onDuplicate} onDelete={onDelete} />)}
 				</div>
 			)}
 			{menuPosition && createPortal(
-				<div ref={menuRef} role="menu" aria-label={`Actions for ${widgetLabel}`} style={{ position: "fixed", top: menuPosition.top, left: menuPosition.left, zIndex: 12000, width: 198, maxWidth: "calc(100vw - 16px)", maxHeight: "calc(100vh - 16px)", overflowY: "auto", background: "#171c20", border: "1px solid #53606b", borderRadius: 5, boxShadow: "0 10px 32px rgba(0,0,0,.6)", padding: "4px 0" }} onPointerDown={(event) => event.stopPropagation()}>
-					<button role="menuitem" style={buttonStyle} onClick={() => { onMove(node.id, -1); CloseMenu(); }}>Move Up</button>
-					<button role="menuitem" style={buttonStyle} onClick={() => { onMove(node.id, 1); CloseMenu(); }}>Move Down</button>
-					<button role="menuitem" style={buttonStyle} onClick={() => { CloseMenu(); setParentTargetId(""); setSearch(""); setParentPickerOpen(true); }}>Move to Parent…</button>
-					<button role="menuitem" disabled={isTopLevel} title={isTopLevel ? "Already at the top level" : `Move directly under ${GetWidgetDisplayName(root)}`} style={{ ...buttonStyle, opacity: isTopLevel ? 0.45 : 1 }} onClick={() => { onReparent(node.id, root.id); CloseMenu(); }}>Move to Top Level</button>
-					<div style={{ borderTop: "1px solid #38434b", margin: "4px 0" }} />
-					<button role="menuitem" style={buttonStyle} onClick={() => { onCopy(node); CloseMenu(); }}>Copy</button>
-					<button role="menuitem" style={buttonStyle} onClick={() => { onPasteChild(node); CloseMenu(); }}>Paste Child</button>
-					<button role="menuitem" style={buttonStyle} onClick={() => { onDuplicate(node); CloseMenu(); }}>Duplicate</button>
-					<button role="menuitem" style={{ ...buttonStyle, color: "#ff9696" }} onClick={() => { onDelete(node); CloseMenu(); }}>Delete</button>
+				<div ref={menuRef} role="menu" className="tree-context-menu" aria-label={`Actions for ${widgetLabel}`} style={{ top: menuPosition.top, left: menuPosition.left }} onPointerDown={(event) => event.stopPropagation()}>
+					<button role="menuitem" onClick={() => { onMove(node.id, -1); CloseMenu(); }}>Move Up</button>
+					<button role="menuitem" onClick={() => { onMove(node.id, 1); CloseMenu(); }}>Move Down</button>
+					<button role="menuitem" onClick={() => { CloseMenu(); setParentTargetId(""); setSearch(""); setParentPickerOpen(true); }}>Move to Parent…</button>
+					<button role="menuitem" disabled={isTopLevel} title={isTopLevel ? "Already at the top level" : `Move directly under ${GetWidgetDisplayName(root)}`} onClick={() => { onReparent(node.id, root.id); CloseMenu(); }}>Move to Top Level</button>
+					<div className="tree-menu-separator" />
+					<button role="menuitem" onClick={() => { onCopy(node); CloseMenu(); }}>Copy<span>Ctrl C</span></button>
+					<button role="menuitem" onClick={() => { onPasteChild(node); CloseMenu(); }}>Paste Child</button>
+					<button role="menuitem" onClick={() => { onDuplicate(node); CloseMenu(); }}>Duplicate</button>
+					<button role="menuitem" className="danger" onClick={() => { onDelete(node); CloseMenu(); }}>Delete<span>Del</span></button>
 				</div>, document.body
 			)}
-			{parentPickerOpen && createPortal(
-				<div role="presentation" style={{ position: "fixed", inset: 0, zIndex: 12010, background: "rgba(0,0,0,.68)", display: "grid", placeItems: "center", padding: 16 }} onMouseDown={(event) => { if (event.target === event.currentTarget) setParentPickerOpen(false); }}>
-					<div role="dialog" aria-modal="true" aria-label={`Move ${widgetLabel} to parent`} style={{ width: "min(560px, 100%)", maxHeight: "min(660px, calc(100vh - 32px))", display: "flex", flexDirection: "column", gap: 12, padding: 16, background: "#171c20", border: "1px solid #53606b", borderRadius: 8, color: "#e2e8f0", boxShadow: "0 16px 56px rgba(0,0,0,.7)" }}>
-						<div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-							<strong>Move {widgetLabel} to parent</strong>
-							<button aria-label="Close parent picker" onClick={() => setParentPickerOpen(false)}>✕</button>
-						</div>
-						<input autoFocus aria-label="Search parent widgets" placeholder="Search parent widgets…" value={search} onChange={(event) => setSearch(event.target.value)} style={{ width: "100%", boxSizing: "border-box", padding: 10, background: "#0d1115", color: "#e2e8f0", border: "1px solid #53606b", borderRadius: 4 }} />
-						<div role="listbox" aria-label="Available parent widgets" style={{ overflowY: "auto", minHeight: 100, maxHeight: "min(370px, 48vh)", border: "1px solid #36414a", borderRadius: 4 }}>
-							{availableTargets.length === 0 && <p style={{ padding: 12, margin: 0 }}>No eligible parent widgets.</p>}
-							{availableTargets.map((target) => {
-								const presentation = GetParentLabel(target.label);
-								const duplicated = (targetNameCounts.get(presentation.name.toLocaleLowerCase()) ?? 0) > 1;
-								return <button key={target.id} type="button" role="option" aria-selected={parentTargetId === target.id} title={presentation.fullPath} onClick={() => setParentTargetId(target.id)} style={{ ...buttonStyle, background: parentTargetId === target.id ? "#28506b" : "transparent", borderBottom: "1px solid #2b343c", overflowWrap: "anywhere" }}>
-									<strong style={{ display: "block", fontWeight: 500 }}>{presentation.name}</strong>
-									<small style={{ display: "block", color: "#a5b4c2", marginTop: 2 }}>{duplicated ? presentation.fullPath : `${presentation.immediateParent} · ${target.type.replace(/Class$/, "")}`}</small>
-								</button>;
-							})}
-						</div>
-						<small style={{ color: "#a5b4c2" }}>Source-local position is retained; screen position may change. Undo reverses the move.</small>
-						<div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-							<button onClick={() => setParentPickerOpen(false)}>Cancel</button>
-							<button disabled={!parentTargetId || !allTargets.some((target) => target.id === parentTargetId)} onClick={() => { if (allTargets.some((target) => target.id === parentTargetId)) { onReparent(node.id, parentTargetId); setParentPickerOpen(false); } }}>Move to Parent</button>
-						</div>
+			{parentPickerOpen && (
+				<Dialog
+					title="Move to Parent"
+					label={`Move ${widgetLabel} to parent`}
+					subtitle={<>Move <strong>{widgetLabel}</strong>. All child widgets move with it.</>}
+					hint="Esc to cancel"
+					onClose={() => setParentPickerOpen(false)}
+					footer={<>
+						<button onClick={() => setParentPickerOpen(false)}>Cancel</button>
+						<button className="primary" disabled={!allTargets.some((target) => target.id === parentTargetId)} onClick={() => { onReparent(node.id, parentTargetId); setParentPickerOpen(false); }}>Move widget</button>
+					</>}
+				>
+					<input autoFocus aria-label="Search parent widgets" placeholder="Search destination widgets…" value={search} onChange={(event) => setSearch(event.target.value)} />
+					<div className="nih-option-list" role="listbox" aria-label="Available parent widgets">
+						{availableTargets.length === 0 && <p>No eligible parent widgets.</p>}
+						{availableTargets.map((target) => {
+							const presentation = GetParentLabel(target.label);
+							const duplicated = (targetNameCounts.get(presentation.name.toLocaleLowerCase()) ?? 0) > 1;
+							return <button key={target.id} type="button" className="nih-option" role="option" aria-selected={parentTargetId === target.id} title={presentation.fullPath} onClick={() => setParentTargetId(target.id)}>
+								<span>{presentation.name}<small>{duplicated ? presentation.fullPath : `${presentation.immediateParent} · ${target.type.replace(/Class$/, "")}`}</small></span>
+							</button>;
+						})}
 					</div>
-				</div>, document.body
+					<p className="nih-dialog-subtitle">Only valid destinations are listed. Local position is kept, so the screen position may change. Undo reverses the move.</p>
+				</Dialog>
 			)}
 		</div>
 	);
 }
 
-export function WidgetTree({ nodes, ...props }: WidgetTreeProps) {
+/** Name paths of the widgets above the given widget. */
+function GetAncestorPaths(nodes: LayoutNode[], targetId: string, parentPath = ""): string[] | null {
+	for (const node of nodes) {
+		const path = parentPath ? `${parentPath}/${node.name}` : node.name;
+		if (node.id === targetId)
+			return [];
+		const below = GetAncestorPaths(node.children, targetId, path);
+		if (below)
+			return [path, ...below];
+	}
+	return null;
+}
+
+export function WidgetTree({ nodes, widgetCount, ...props }: WidgetTreeProps) {
+	const [collapsedPaths, setCollapsedPaths] = useState<ReadonlySet<string>>(new Set());
 	const [query, setQuery] = useState("");
 	const treeRef = useRef<HTMLDivElement>(null);
 	const filter = useMemo(() => FilterTree(nodes, query), [nodes, query]);
@@ -255,6 +277,22 @@ export function WidgetTree({ nodes, ...props }: WidgetTreeProps) {
 		if (!isFiltered && selectedId)
 			treeRef.current?.querySelector(`[data-tree-node="${CSS.escape(selectedId)}"] > .tree-row`)?.scrollIntoView({ block: "nearest" });
 	}, [isFiltered]);
+
+	// A widget picked in the preview or by search must never stay hidden in a folded branch.
+	useEffect(() => {
+		const ancestors = selectedId ? GetAncestorPaths(nodes, selectedId) : null;
+		if (ancestors?.some((path) => collapsedPaths.has(path)))
+			setCollapsedPaths((current) => new Set([...current].filter((path) => !ancestors.includes(path))));
+	}, [selectedId]);
+
+	function TogglePath(path: string) {
+		setCollapsedPaths((current) => {
+			const next = new Set(current);
+			if (!next.delete(path))
+				next.add(path);
+			return next;
+		});
+	}
 
 	function OnSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
 		if (event.key === "Escape") {
@@ -271,12 +309,15 @@ export function WidgetTree({ nodes, ...props }: WidgetTreeProps) {
 	}
 
 	return (
-		<div ref={treeRef}>
+		<div ref={treeRef} className="tree-panel-content">
 			<div className="tree-search">
-				<input type="search" aria-label="Search widgets" placeholder="Search name or type…" title="Enter selects the next match, Shift+Enter the previous, Esc clears" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={OnSearchKeyDown} />
-				{filter && <span role="status">{filter.matches.length === 0 ? "No matches" : currentMatch >= 0 ? `${currentMatch + 1} of ${filter.matches.length}` : `${filter.matches.length} found`}</span>}
+				<div className="tree-search-field">
+					<input type="search" aria-label="Search widgets" placeholder="Search widgets…" title="Enter selects the next match, Shift+Enter the previous, Esc clears" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={OnSearchKeyDown} />
+					{filter && <span role="status">{filter.matches.length === 0 ? "No matches" : currentMatch >= 0 ? `${currentMatch + 1} of ${filter.matches.length}` : `${filter.matches.length} found`}</span>}
+				</div>
+				<div className="nih-panel-summary"><span>WIDGETS</span><span>{widgetCount}</span></div>
 			</div>
-			{nodes.filter((node) => !filter || filter.visibleIds.has(node.id)).map((node) => <TreeNode key={node.id} node={node} root={node} filter={filter} {...props} />)}
+			{nodes.filter((node) => !filter || filter.visibleIds.has(node.id)).map((node) => <TreeNode key={node.id} node={node} root={node} filter={filter} depth={0} path={node.name} collapsedPaths={collapsedPaths} onToggle={TogglePath} {...props} />)}
 		</div>
 	);
 }

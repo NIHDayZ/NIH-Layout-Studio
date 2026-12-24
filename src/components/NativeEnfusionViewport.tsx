@@ -562,7 +562,7 @@ export function NativeEnfusionViewport({ connection, source, width, height, root
 				<div role={preview.phase === "error" ? "alert" : "status"} style={preview.frameUrl
 					? { position: "absolute", top: 12, right: 12, zIndex: 8, maxWidth: 480, pointerEvents: "auto" }
 					: { boxSizing: "border-box", width: "100%", height: "100%", padding: 32, display: "flex", alignItems: "center", justifyContent: "center" }} >
-					<div style={{ maxWidth: preview.frameUrl ? 480 : 650, padding: preview.frameUrl ? 10 : 24, background: "#303742", border: "1px solid #566171", borderRadius: 8 }}>
+					<div className="nih-native-message" style={{ maxWidth: preview.frameUrl ? 480 : 650, padding: preview.frameUrl ? 10 : 24 }}>
 						{!preview.frameUrl && <div style={{ fontWeight: 700, fontSize: 20, marginBottom: 12 }}>DayZ Native Preview</div>}
 						<div style={{ fontSize: 15, whiteSpace: "pre-wrap", overflowWrap: "anywhere", marginBottom: 12 }}>{preview.message}</div>
 						{preview.phase === "error" && (

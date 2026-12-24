@@ -134,7 +134,7 @@ export function ImageSetInspector({ path, source, definition, atlasUrl, canSave,
 			<div className="imageset-inspector-modal">
 				<div className="imageset-inspector-header">
 					<div><strong>Imageset Inspector</strong><span>{path}</span></div>
-					<div className="imageset-inspector-header-actions"><span>{draft.refWidth}×{draft.refHeight} · {images.length} sprites</span><button onClick={onClose}>×</button></div>
+					<div className="imageset-inspector-header-actions"><span>{draft.refWidth}×{draft.refHeight} · {images.length} sprites</span><button aria-label="Close imageset inspector" onClick={onClose}>×</button></div>
 				</div>
 				<div className="imageset-inspector-body">
 					<div className="imageset-inspector-list">

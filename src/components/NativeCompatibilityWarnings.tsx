@@ -75,7 +75,7 @@ export function NativeCompatibilityReview({ actionLabel, warnings, onCancel, onC
 				</div>
 				<div className="native-compatibility-dialog-actions">
 					<button onClick={onCancel} autoFocus>Cancel</button>
-					<button className="native-compatibility-continue" onClick={onContinue}>
+					<button className="native-compatibility-continue primary" onClick={onContinue}>
 						Continue {actionLabel}
 					</button>
 				</div>

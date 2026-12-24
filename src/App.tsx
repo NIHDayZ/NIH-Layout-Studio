@@ -19,11 +19,17 @@ import type { ProjectFile, ProjectWorkspaceModel } from "./project/ProjectTypes"
 import { BuildProjectWorkspace, DisposeProjectWorkspace, ParseImageSetSource, ResolveImageSetAtlasUrl, ResolveProjectImage } from "./project/ProjectWorkspace";
 import { FindMissingResources } from "./project/ResourceDiagnostics";
 import { useDependencyWorkspaces } from "./project/useDependencyWorkspaces";
+import { Eye, Grid2x2, Plus, Redo2, Scan, Undo2, X } from "lucide-react";
+import { Dialog } from "./components/Dialog";
+import { ProblemsPanel } from "./components/ProblemsPanel";
 import { EncodeImageToEdds, type EddsPixelFormat } from "./project/EddsEncoder";
 import { BuildImageSet } from "./project/ImageSetBuilder";
 import { WorkbenchWidgetTypes } from "./schema/WidgetSchema";
 import { version as appVersion } from "../package.json";
+import "@fontsource-variable/inter/index.css";
+import "@fontsource/ibm-plex-mono/400.css";
 import "./styles.css";
+import "./chrome.css";
 
 
 function FindNodeById(nodes: LayoutNode[], id: string | null | undefined): LayoutNode | null {
@@ -444,6 +450,10 @@ function GetWidgetHierarchyPath(nodes: LayoutNode[], targetId: string, parents: 
 	return null;
 }
 
+function CountWidgets(nodes: LayoutNode[]): number {
+	return nodes.reduce((total, node) => total + 1 + CountWidgets(node.children), 0);
+}
+
 function GetReparentTargets(nodes: LayoutNode[], moving: LayoutNode): LayoutNode[] {
 	const targets: LayoutNode[] = [];
 	function Visit(items: LayoutNode[]) {
@@ -623,8 +633,8 @@ const sampleLayout = `FrameWidgetClass SampleRoot {
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 2.5;
 const DEFAULT_ZOOM = 0.5;
-const DEFAULT_LEFT_WIDTH = 270;
-const DEFAULT_RIGHT_WIDTH = 330;
+const DEFAULT_LEFT_WIDTH = 280;
+const DEFAULT_RIGHT_WIDTH = 344;
 const DEFAULT_PROJECT_HEIGHT = 320;
 const DEFAULT_SOURCE_HEIGHT = 300;
 
@@ -922,6 +932,8 @@ export default function App() {
 	const [vanillaLoading, setVanillaLoading] = useState(false);
 	const [snapEnabled, setSnapEnabled] = useState(true);
 	const [guidesEnabled, setGuidesEnabled] = useState(true);
+	const [problemsOpen, setProblemsOpen] = useState(false);
+	const addWidgetMenuRef = useRef<HTMLDetailsElement>(null);
 	const [showGrid, setShowGrid] = useState(false);
 	const [snapSize, setSnapSize] = useState(5);
 	const [contextMenu, setContextMenu] = useState<{ x: number; y: number; nodeId: string } | null>(null);
@@ -1256,6 +1268,7 @@ export default function App() {
 		() => FindMissingResources(document.roots, project, dependencyProjects, vanillaProject, nativeVanillaStyles),
 		[document, project, dependencyProjects, vanillaProject, nativeVanillaStyles]
 	);
+	const widgetCount = useMemo(() => CountWidgets(document.roots), [document]);
 	const problemCount = layoutProblems.length + resourceProblems.length + nativeCompatibilityWarnings.length;
 
 	function NormalizeProblem(problem: LayoutProblem) {
@@ -2072,6 +2085,17 @@ export default function App() {
 	const activeLoadLabel = activeLoadKind === "project" ? "Loading project files and indexing resources…" : activeLoadKind === "dependency" ? "Indexing dependency resources…" : activeLoadKind === "vanilla" ? "Indexing vanilla GUI resources…" : "";
 	const activeLoadMessage = activeLoadLabel + (activeTextureProgress && activeTextureProgress.total > 0 ? ` · Decoding textures (${activeTextureProgress.completed}/${activeTextureProgress.total})` : "");
 
+	const problemsPanel = (
+		<ProblemsPanel
+			problems={[...resourceProblems, ...layoutProblems]}
+			summary={problemCount === 0 ? "No issues detected by current checks." : `${layoutProblems.length} formatting · ${resourceProblems.length} missing resources · ${nativeCompatibilityWarnings.length} native compatibility`}
+			nativeWarnings={nativeCompatibilityWarnings}
+			location={fileName}
+			onNormalize={NormalizeProblem}
+			onNormalizeAll={NormalizeAllFormatting}
+		/>
+	);
+
 	return (
 		<div className="app">
 			<div className="resource-loading-announcement" role="status" aria-live="polite" aria-atomic="true">
@@ -2085,44 +2109,108 @@ export default function App() {
 			)}
 			<header className="nih-titlebar" aria-label="Application title">
 				<div className="nih-titlebar-brand"><span className="nih-brand-mark">NIH</span><strong>Layout Studio</strong><span className="nih-app-version">{appVersion}</span></div>
+				<nav className="nih-menubar" aria-label="Main menu">
+					<details className="toolbar-menu" onToggle={OnToolbarMenuToggle}>
+						<summary>File</summary>
+						<div className="toolbar-menu-popover">
+							<div className="toolbar-menu-label">Open</div>
+							<button onClick={() => { CloseToolbarMenus(); folderRef.current?.click(); }} disabled={projectLoading}>{projectLoading ? "Indexing…" : "Project (Upload)…"}</button>
+							<button onClick={() => { CloseToolbarMenus(); void OpenLocalProject(); }} disabled={projectLoading || !sourceAccessSupported} title={!sourceAccessSupported ? "Source mode requires the File System Access API. Use Upload mode in this browser." : undefined}>Project (Source)…</button>
+							<button onClick={() => { CloseToolbarMenus(); fileRef.current?.click(); }}>Layout (Upload)…</button>
+							<button onClick={() => { CloseToolbarMenus(); void OpenLocalLayout(); }} disabled={!sourceAccessSupported} title={!sourceAccessSupported ? "Source mode requires the File System Access API. Use Upload mode in this browser." : undefined}>Layout (Source)…</button>
+							<div className="toolbar-menu-separator" />
+							<button onClick={() => { CloseToolbarMenus(); RequestLayoutOutput("save"); }} disabled={!dirty}>{localSourceMode ? "Save" : "Export"}<span className="menu-shortcut">Ctrl+S</span></button>
+							<button onClick={() => { CloseToolbarMenus(); RequestLayoutOutput("download"); }}>Export As…</button>
+						</div>
+					</details>
+					<details className="toolbar-menu" onToggle={OnToolbarMenuToggle}>
+						<summary>Edit</summary>
+						<div className="toolbar-menu-popover">
+							<button disabled={undoStack.length === 0} onClick={() => { CloseToolbarMenus(); Undo(); }}>Undo<span className="menu-shortcut">Ctrl+Z</span></button>
+							<button disabled={redoStack.length === 0} onClick={() => { CloseToolbarMenus(); Redo(); }}>Redo<span className="menu-shortcut">Ctrl+Y</span></button>
+							<div className="toolbar-menu-separator" />
+							<button disabled={!selected} onClick={() => { CloseToolbarMenus(); CopySelected(); }}>Copy Widget<span className="menu-shortcut">Ctrl+C</span></button>
+							<button disabled={!selected || !copiedWidget} onClick={() => { CloseToolbarMenus(); PasteWidgetAsSibling(); }}>Paste as Sibling<span className="menu-shortcut">Ctrl+V</span></button>
+							<button disabled={!selected || !copiedWidget} onClick={() => { CloseToolbarMenus(); PasteWidgetAsChild(); }}>Paste as Child</button>
+							<button disabled={!selected} onClick={() => { CloseToolbarMenus(); DuplicateSelected(); }}>Duplicate</button>
+							<button disabled={!selected} onClick={() => { CloseToolbarMenus(); DeleteSelected(); }}>Delete<span className="menu-shortcut">Del</span></button>
+							<div className="toolbar-menu-separator" />
+							<div className="toolbar-menu-label">Align selected</div>
+							<div className="menu-grid">
+								<button disabled={selectedIds.length < 2} onClick={() => { CloseToolbarMenus(); AlignSelected("left"); }}>Left</button>
+								<button disabled={selectedIds.length < 2} onClick={() => { CloseToolbarMenus(); AlignSelected("centerH"); }}>Center H</button>
+								<button disabled={selectedIds.length < 2} onClick={() => { CloseToolbarMenus(); AlignSelected("right"); }}>Right</button>
+								<button disabled={selectedIds.length < 2} onClick={() => { CloseToolbarMenus(); AlignSelected("top"); }}>Top</button>
+								<button disabled={selectedIds.length < 2} onClick={() => { CloseToolbarMenus(); AlignSelected("centerV"); }}>Center V</button>
+								<button disabled={selectedIds.length < 2} onClick={() => { CloseToolbarMenus(); AlignSelected("bottom"); }}>Bottom</button>
+							</div>
+							<button disabled={selectedIds.length < 3} onClick={() => { CloseToolbarMenus(); DistributeSelected("horizontal"); }}>Distribute Horizontally</button>
+							<button disabled={selectedIds.length < 3} onClick={() => { CloseToolbarMenus(); DistributeSelected("vertical"); }}>Distribute Vertically</button>
+						</div>
+					</details>
+					<details className="toolbar-menu" onToggle={OnToolbarMenuToggle}>
+						<summary>View</summary>
+						<div className="toolbar-menu-popover view-menu">
+							<label><input type="checkbox" checked={debug.showBounds} onChange={() => ToggleDebug("showBounds")} /> Widget Bounds</label>
+							<label><input type="checkbox" checked={debug.showNames} onChange={() => ToggleDebug("showNames")} /> Widget Names</label>
+							<label><input type="checkbox" checked={debug.showAnchors} onChange={() => ToggleDebug("showAnchors")} /> Anchors</label>
+							<div className="toolbar-menu-separator" />
+							<label title="Hold Alt while dragging to place freely"><input type="checkbox" checked={snapEnabled} onChange={(event) => setSnapEnabled(event.target.checked)} /> Snap to Grid</label>
+							<label title="Snap to the edges and centers of the parent and siblings. Hold Alt while dragging to place freely"><input type="checkbox" checked={guidesEnabled} onChange={(event) => setGuidesEnabled(event.target.checked)} /> Smart Guides</label>
+							<label><input type="checkbox" checked={showGrid} onChange={(event) => setShowGrid(event.target.checked)} /> Show Grid</label>
+							<label className="snap-size-row">Grid <input type="number" min="1" max="100" value={snapSize} onChange={(event) => setSnapSize(Math.max(1, Math.min(100, Number(event.target.value) || 1)))} /> px</label>
+						</div>
+					</details>
+					<details className="toolbar-menu" onToggle={OnToolbarMenuToggle}>
+						<summary>Project</summary>
+						<div className="toolbar-menu-popover">
+							<div className="toolbar-menu-label">Dependency mod resources</div>
+							<button onClick={() => { CloseToolbarMenus(); dependencyFolderRef.current?.click(); }} disabled={dependencyLoading}>{dependencyLoading ? "Indexing…" : "Dependency Mod (Upload)…"}</button>
+							<button onClick={() => { CloseToolbarMenus(); void OpenLocalDependencyMod(); }} disabled={dependencyLoading || !sourceAccessSupported} title={!sourceAccessSupported ? "Source mode requires the File System Access API. Use Upload mode in this browser." : undefined}>Dependency Mod (Source)…</button>
+							{dependencyProjects.map((dependency, index) => <button key={`${dependency.name}:${index}`} onClick={() => { CloseToolbarMenus(); dependencies.Remove(index); }}>Unload {dependency.name}<span className="menu-shortcut">#{index + 1}</span></button>)}
+							{dependencyProjects.length > 1 && <button onClick={() => { CloseToolbarMenus(); dependencies.UnloadAll(); }}>Unload All Dependencies<span className="menu-shortcut">{dependencyProjects.length}</span></button>}
+							<div className="toolbar-menu-separator" />
+							<div className="toolbar-menu-label">Vanilla DayZ resources</div>
+							<button onClick={() => { CloseToolbarMenus(); vanillaFolderRef.current?.click(); }} disabled={vanillaLoading || !!vanillaProject}>Vanilla GUI (Upload)…<span className="menu-shortcut">P:\gui</span></button>
+							<button onClick={() => { CloseToolbarMenus(); void OpenLocalVanillaGui(); }} disabled={vanillaLoading || !!vanillaProject || !sourceAccessSupported} title={!sourceAccessSupported ? "Source mode requires the File System Access API. Use Upload mode in this browser." : undefined}>Vanilla GUI (Source)…<span className="menu-shortcut">P:\gui</span></button>
+							{vanillaProject && <button onClick={() => { CloseToolbarMenus(); setVanillaProject(null); }}>Unload Vanilla GUI</button>}
+						</div>
+					</details>
+					<details className="toolbar-menu" onToggle={OnToolbarMenuToggle}>
+						<summary>Tools</summary>
+						<div className="toolbar-menu-popover">
+							<div className="toolbar-menu-label">Texture tools</div>
+							<button onClick={() => { CloseToolbarMenus(); OpenTextureTool(); }}>PNG/TGA → EDDS…</button>
+							<button onClick={() => { CloseToolbarMenus(); setImageSetToolOpen(true); setImageSetStatus(null); }}>Imageset / Atlas Builder…</button>
+						</div>
+					</details>
+				</nav>
 				<div className="nih-titlebar-document" title={activeProjectPath ?? fileName}>
 					{project?.name ? <><span>{project.name}</span><span className="nih-path-divider">/</span></> : null}
 					<strong>{fileName}</strong>{dirty && <span className="nih-unsaved-dot" title="Unsaved changes">●</span>}
 				</div>
-				<div className="nih-titlebar-mode" data-native-status={nativeStatus.phase} role="status" aria-live="polite" aria-atomic="true" title={nativeStatus.message}>Native · {nativeStatus.phase.charAt(0).toUpperCase() + nativeStatus.phase.slice(1)}<span className="native-connection-detail">{nativeStatus.message}</span></div>
+				<button className="icon-button" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={undoStack.length === 0} onClick={Undo}><Undo2 size={16} /></button>
+				<button className="icon-button" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={redoStack.length === 0} onClick={Redo}><Redo2 size={16} /></button>
+				<button className="nih-save-button" title="Ctrl+S" disabled={!dirty} onClick={() => RequestLayoutOutput("save")}>{localSourceMode ? "Save" : "Export"}</button>
+				<div className="nih-titlebar-mode" data-native-status={nativeStatus.phase} role="status" aria-live="polite" aria-atomic="true" title={nativeStatus.message}>Native {nativeStatus.phase}<span className="native-connection-detail">{nativeStatus.message}</span></div>
 			</header>
-			<header className="toolbar" aria-label="Editor actions">
-				<span className="workspace-mode" title={partialProjectMode ? "Partial root import: only individually recovered source files can be saved; project-wide writes are disabled." : undefined}>{partialProjectMode ? "PROJECT PARTIAL" : project ? (localSourceMode ? "PROJECT SOURCE" : "PROJECT UPLOAD") : (localSourceMode ? "LOCAL SOURCE" : "STANDALONE")}</span>
-				<span className={`source-mode ${sourcePreserving ? "aware" : "canonical"}`}>{sourcePreserving ? "SOURCE-AWARE" : "CANONICAL"}</span>
-				{dirty && <span className="dirty-indicator">UNSAVED</span>}
-				{dependencyProjects.length > 0 && <span className="dependency-indicator" title={dependencyProjects.map((dependency, index) => `${index + 1}. ${dependency.name}`).join("\n")}>DEPS {dependencyProjects.length}</span>}
-				{vanillaProject && <span className="vanilla-indicator">VANILLA P:\gui</span>}
-				<span className="local-processing-indicator" title="Project, dependency, vanilla GUI, layout, image, font, imageset, and EDDS files are processed locally in your browser. NIH Layout Studio does not upload your selected files to a server.">LOCAL PROCESSING</span>
-
-				<details className="toolbar-menu" onToggle={OnToolbarMenuToggle}>
-					<summary>File ▾</summary>
-					<div className="toolbar-menu-popover">
-						<div className="toolbar-menu-label">Open</div>
-						<button onClick={() => { CloseToolbarMenus(); folderRef.current?.click(); }} disabled={projectLoading}>{projectLoading ? "Indexing…" : "Project (Upload)…"}</button>
-						<button onClick={() => { CloseToolbarMenus(); void OpenLocalProject(); }} disabled={projectLoading || !sourceAccessSupported} title={!sourceAccessSupported ? "Source mode requires the File System Access API. Use Upload mode in this browser." : undefined}>Project (Source)…</button>
-						<button onClick={() => { CloseToolbarMenus(); fileRef.current?.click(); }}>Layout (Upload)…</button>
-						<button onClick={() => { CloseToolbarMenus(); void OpenLocalLayout(); }} disabled={!sourceAccessSupported} title={!sourceAccessSupported ? "Source mode requires the File System Access API. Use Upload mode in this browser." : undefined}>Layout (Source)…</button>
+			<div className="toolbar" role="toolbar" aria-label="Editor actions">
+				<details ref={addWidgetMenuRef} className="toolbar-menu add-widget-menu" onToggle={OnToolbarMenuToggle}>
+					<summary><Plus size={16} />Add widget</summary>
+					<div className="toolbar-menu-popover widget-palette">
+						<div className="toolbar-menu-label">{selected ? `Add child to ${selected.name}` : "Add root widget"}</div>
+						{commonWidgetTemplates.map((template) => <button key={template.type} onClick={() => { CloseToolbarMenus(); AddWidget(template); }}>{template.label}<span className="widget-palette-type">{template.type.replace(/Class$/, "")}</span></button>)}
 						<div className="toolbar-menu-separator" />
-						<div className="toolbar-menu-label">Dependency mod resources</div>
-						<button onClick={() => { CloseToolbarMenus(); dependencyFolderRef.current?.click(); }} disabled={dependencyLoading}>{dependencyLoading ? "Indexing…" : "Dependency Mod (Upload)…"}</button>
-						<button onClick={() => { CloseToolbarMenus(); void OpenLocalDependencyMod(); }} disabled={dependencyLoading || !sourceAccessSupported} title={!sourceAccessSupported ? "Source mode requires the File System Access API. Use Upload mode in this browser." : undefined}>Dependency Mod (Source)…</button>
-						{dependencyProjects.map((dependency, index) => <button key={`${dependency.name}:${index}`} onClick={() => { CloseToolbarMenus(); dependencies.Remove(index); }}>Unload {dependency.name}<span className="menu-shortcut">#{index + 1}</span></button>)}
-						{dependencyProjects.length > 1 && <button onClick={() => { CloseToolbarMenus(); dependencies.UnloadAll(); }}>Unload All Dependencies<span className="menu-shortcut">{dependencyProjects.length}</span></button>}
-						<div className="toolbar-menu-separator" />
-						<div className="toolbar-menu-label">Vanilla DayZ resources</div>
-						<button onClick={() => { CloseToolbarMenus(); vanillaFolderRef.current?.click(); }} disabled={vanillaLoading || !!vanillaProject}>Vanilla GUI (Upload)…<span className="menu-shortcut">P:\gui</span></button>
-						<button onClick={() => { CloseToolbarMenus(); void OpenLocalVanillaGui(); }} disabled={vanillaLoading || !!vanillaProject || !sourceAccessSupported} title={!sourceAccessSupported ? "Source mode requires the File System Access API. Use Upload mode in this browser." : undefined}>Vanilla GUI (Source)…<span className="menu-shortcut">P:\gui</span></button>
-						{vanillaProject && <button onClick={() => { CloseToolbarMenus(); setVanillaProject(null); }}>Unload Vanilla GUI</button>}
-						<div className="toolbar-menu-separator" />
-						<button onClick={() => { CloseToolbarMenus(); RequestLayoutOutput("save"); }} disabled={!dirty}>{localSourceMode ? "Save" : "Export"}<span className="menu-shortcut">Ctrl+S</span></button>
-						<button onClick={() => { CloseToolbarMenus(); RequestLayoutOutput("download"); }}>Export As…</button>
+						<div className="toolbar-menu-label">Advanced / Specialized</div>
+						<div className="widget-palette-note">Audited Workbench types. Some specialized widgets require game/runtime data to render fully.</div>
+						{advancedWidgetTemplates.map((template) => <button key={template.type} onClick={() => { CloseToolbarMenus(); AddWidget(template); }}>{template.label}<span className="widget-palette-type">{template.type.replace(/Class$/, "")}</span></button>)}
 					</div>
 				</details>
+				<div className="toolbar-divider" />
+				<button className="toolbar-action" aria-pressed={guidesEnabled} title="Smart guides: snap to the edges and centers of the parent and siblings" onClick={() => setGuidesEnabled((value) => !value)}><Grid2x2 size={16} />Guides</button>
+				<button className="toolbar-action" aria-pressed={debug.showBounds} onClick={() => ToggleDebug("showBounds")}><Eye size={16} />Widget boundaries</button>
+				<div className="toolbar-divider" />
+				<button className="toolbar-action" onClick={() => void RefreshSource()}>{localSourceMode ? "Reload / Refresh" : "Parse / Refresh"}</button>
 				<input
 					ref={folderRef}
 					type="file"
@@ -2134,85 +2222,30 @@ export default function App() {
 				<input ref={fileRef} type="file" accept=".layout,text/plain" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void OpenFile(file); }} />
 				<input ref={dependencyFolderRef} type="file" multiple hidden {...({ webkitdirectory: "", directory: "" } as Record<string, string>)} onChange={(event) => void OpenDependencyFiles(Array.from(event.target.files ?? []))} />
 				<input ref={vanillaFolderRef} type="file" multiple hidden {...({ webkitdirectory: "", directory: "" } as Record<string, string>)} onChange={(event) => void OpenVanillaFiles(Array.from(event.target.files ?? []))} />
-
-				<details className="toolbar-menu" onToggle={OnToolbarMenuToggle}>
-					<summary>Tools ▾</summary>
-					<div className="toolbar-menu-popover">
-						<div className="toolbar-menu-label">Texture tools</div>
-						<button onClick={() => { CloseToolbarMenus(); OpenTextureTool(); }}>PNG/TGA → EDDS…</button>
-						<button onClick={() => { CloseToolbarMenus(); setImageSetToolOpen(true); setImageSetStatus(null); }}>Imageset / Atlas Builder…</button>
-					</div>
-				</details>
-
-				<button className="toolbar-action" onClick={() => void RefreshSource()}>{localSourceMode ? "Reload / Refresh" : "Parse / Refresh"}</button>
-
-				<details className="toolbar-menu" onToggle={OnToolbarMenuToggle}>
-					<summary>Edit ▾</summary>
-					<div className="toolbar-menu-popover">
-						<button disabled={undoStack.length === 0} onClick={() => { CloseToolbarMenus(); Undo(); }}>Undo<span className="menu-shortcut">Ctrl+Z</span></button>
-						<button disabled={redoStack.length === 0} onClick={() => { CloseToolbarMenus(); Redo(); }}>Redo<span className="menu-shortcut">Ctrl+Y</span></button>
-						<div className="toolbar-menu-separator" />
-						<button disabled={!selected} onClick={() => { CloseToolbarMenus(); CopySelected(); }}>Copy Widget<span className="menu-shortcut">Ctrl+C</span></button>
-						<button disabled={!selected || !copiedWidget} onClick={() => { CloseToolbarMenus(); PasteWidgetAsSibling(); }}>Paste as Sibling<span className="menu-shortcut">Ctrl+V</span></button>
-						<button disabled={!selected || !copiedWidget} onClick={() => { CloseToolbarMenus(); PasteWidgetAsChild(); }}>Paste as Child</button>
-						<button disabled={!selected} onClick={() => { CloseToolbarMenus(); DuplicateSelected(); }}>Duplicate</button>
-						<button disabled={!selected} onClick={() => { CloseToolbarMenus(); DeleteSelected(); }}>Delete<span className="menu-shortcut">Del</span></button>
-						<div className="toolbar-menu-separator" />
-						<div className="toolbar-menu-label">Align selected</div>
-						<div className="menu-grid">
-							<button disabled={selectedIds.length < 2} onClick={() => { CloseToolbarMenus(); AlignSelected("left"); }}>Left</button>
-							<button disabled={selectedIds.length < 2} onClick={() => { CloseToolbarMenus(); AlignSelected("centerH"); }}>Center H</button>
-							<button disabled={selectedIds.length < 2} onClick={() => { CloseToolbarMenus(); AlignSelected("right"); }}>Right</button>
-							<button disabled={selectedIds.length < 2} onClick={() => { CloseToolbarMenus(); AlignSelected("top"); }}>Top</button>
-							<button disabled={selectedIds.length < 2} onClick={() => { CloseToolbarMenus(); AlignSelected("centerV"); }}>Center V</button>
-							<button disabled={selectedIds.length < 2} onClick={() => { CloseToolbarMenus(); AlignSelected("bottom"); }}>Bottom</button>
-						</div>
-						<button disabled={selectedIds.length < 3} onClick={() => { CloseToolbarMenus(); DistributeSelected("horizontal"); }}>Distribute Horizontally</button>
-						<button disabled={selectedIds.length < 3} onClick={() => { CloseToolbarMenus(); DistributeSelected("vertical"); }}>Distribute Vertically</button>
-					</div>
-				</details>
-
-				<details className="toolbar-menu add-widget-menu" onToggle={OnToolbarMenuToggle}>
-					<summary>Add Widget ▾</summary>
-					<div className="toolbar-menu-popover widget-palette">
-						<div className="toolbar-menu-label">{selected ? `Add child to ${selected.name}` : "Add root widget"}</div>
-						{commonWidgetTemplates.map((template) => <button key={template.type} onClick={() => { CloseToolbarMenus(); AddWidget(template); }}>{template.label}<span className="widget-palette-type">{template.type.replace(/Class$/, "")}</span></button>)}
-						<div className="toolbar-menu-separator" />
-						<div className="toolbar-menu-label">Advanced / Specialized</div>
-						<div className="widget-palette-note">Audited Workbench types. Some specialized widgets require game/runtime data to render fully.</div>
-						{advancedWidgetTemplates.map((template) => <button key={template.type} onClick={() => { CloseToolbarMenus(); AddWidget(template); }}>{template.label}<span className="widget-palette-type">{template.type.replace(/Class$/, "")}</span></button>)}
-					</div>
-				</details>
-				<details className="toolbar-menu" onToggle={OnToolbarMenuToggle}>
-					<summary>View ▾</summary>
-					<div className="toolbar-menu-popover view-menu">
-						<label><input type="checkbox" checked={debug.showBounds} onChange={() => ToggleDebug("showBounds")} /> Widget Bounds</label>
-						<label><input type="checkbox" checked={debug.showNames} onChange={() => ToggleDebug("showNames")} /> Widget Names</label>
-						<label><input type="checkbox" checked={debug.showAnchors} onChange={() => ToggleDebug("showAnchors")} /> Anchors</label>
-						<div className="toolbar-menu-separator" />
-						<label title="Hold Alt while dragging to place freely"><input type="checkbox" checked={snapEnabled} onChange={(event) => setSnapEnabled(event.target.checked)} /> Snap to Grid</label>
-						<label title="Snap to the edges and centers of the parent and siblings. Hold Alt while dragging to place freely"><input type="checkbox" checked={guidesEnabled} onChange={(event) => setGuidesEnabled(event.target.checked)} /> Smart Guides</label>
-						<label><input type="checkbox" checked={showGrid} onChange={(event) => setShowGrid(event.target.checked)} /> Show Grid</label>
-						<label className="snap-size-row">Grid <input type="number" min="1" max="100" value={snapSize} onChange={(event) => setSnapSize(Math.max(1, Math.min(100, Number(event.target.value) || 1)))} /> px</label>
-					</div>
-				</details>
 				<div className="spacer" />
-				<select value={resolutionIndex} onChange={(event) => setResolutionIndex(Number(event.target.value))}>
-					{resolutions.map((item, index) => <option value={index} key={item.label}>{item.label}</option>)}
-				</select>
-			</header>
+				<div className="nih-context">
+					<span className={`workspace-mode ${partialProjectMode ? "nih-context-warning" : ""}`} title={partialProjectMode ? "Partial root import: only individually recovered source files can be saved; project-wide writes are disabled." : undefined}>{partialProjectMode ? "Partial project" : project ? (localSourceMode ? "Project source" : "Project upload") : (localSourceMode ? "Local source" : "Standalone")}</span>
+					<span className={`source-mode ${sourcePreserving ? "aware" : "canonical"}`}>{sourcePreserving ? "Source-aware" : "Canonical"}</span>
+					{dependencyProjects.length > 0 && <span className="dependency-indicator" title={dependencyProjects.map((dependency, index) => `${index + 1}. ${dependency.name}`).join("\n")}>{dependencyProjects.length} dependenc{dependencyProjects.length === 1 ? "y" : "ies"}</span>}
+					{vanillaProject && <span className="vanilla-indicator">Vanilla P:\gui</span>}
+					<span className="local-processing-indicator" title="Project, dependency, vanilla GUI, layout, image, font, imageset, and EDDS files are processed locally in your browser. NIH Layout Studio does not upload your selected files to a server.">Local processing</span>
+				</div>
+			</div>
 
 			<main className="workspace" style={{ gridTemplateColumns: `${leftWidth}px 5px minmax(420px, 1fr) 5px ${rightWidth}px` }}>
 				<aside className="left-column" style={{ gridTemplateRows: "auto minmax(0, 1fr)", minHeight: 0, minWidth: 0 }}>
-					<div role="tablist" aria-label="Left sidebar" style={{ display: "flex", borderBottom: "1px solid #39444c", minWidth: 0, background: "#151b1f" }}>
-						<button role="tab" aria-selected={leftPanelTab === "hierarchy"} onClick={() => setLeftPanelTab("hierarchy")} style={{ flex: 1, minWidth: 0, padding: "10px 4px", border: 0, borderBottom: leftPanelTab === "hierarchy" ? "2px solid #79b2d7" : "2px solid transparent", background: "transparent", color: leftPanelTab === "hierarchy" ? "#eef6ff" : "#9ca9b4", cursor: "pointer" }}>HIERARCHY</button>
-						<button role="tab" aria-selected={leftPanelTab === "project"} onClick={() => setLeftPanelTab("project")} style={{ flex: 1, minWidth: 0, padding: "10px 4px", border: 0, borderBottom: leftPanelTab === "project" ? "2px solid #79b2d7" : "2px solid transparent", background: "transparent", color: leftPanelTab === "project" ? "#eef6ff" : "#9ca9b4", cursor: "pointer" }}>PROJECT</button>
+					<div className="nih-sidebar-tabs">
+						<div role="tablist" aria-label="Left sidebar">
+							<button role="tab" aria-selected={leftPanelTab === "hierarchy"} onClick={() => setLeftPanelTab("hierarchy")}>Hierarchy</button>
+							<button role="tab" aria-selected={leftPanelTab === "project"} onClick={() => setLeftPanelTab("project")}>Project</button>
+						</div>
+						{leftPanelTab === "hierarchy" && <button className="icon-button" aria-label="Add widget" title="Add widget" onClick={() => { if (addWidgetMenuRef.current) addWidgetMenuRef.current.open = true; }}><Plus size={16} /></button>}
 					</div>
 					{leftPanelTab === "project" ? (
-						<section className="left-panel project-panel" role="tabpanel" style={{ minHeight: 0, minWidth: 0 }}>
-							<div className="panel-title split-title">
-								<span>PROJECT</span>
-								{project && <span>{project.files.length} files · {project.imageSets.size} imagesets · {project.fontFamilies.size + new Set(project.bitmapFonts.values()).size} fonts · {project.widgetStyles.size} style widget types · {project.eddsDecoded.size} EDDS decoded{project.eddsFailed.size ? ` · ${project.eddsFailed.size} EDDS unsupported` : ""}{dependencyProjects.length ? ` · Dependencies: ${dependencyProjects.length}` : ""}{vanillaProject ? ` · Vanilla: ${vanillaProject.imageSets.size} sets / ${vanillaProject.fontFamilies.size + new Set(vanillaProject.bitmapFonts.values()).size} fonts` : ""}</span>}
+						<section className="left-panel project-panel" role="tabpanel">
+							<div className="nih-panel-summary">
+								<span>RESOURCES</span>
+								{project && <span title="Indexed resources">{project.files.length} files · {project.imageSets.size} imagesets · {project.fontFamilies.size + new Set(project.bitmapFonts.values()).size} fonts · {project.widgetStyles.size} style widget types · {project.eddsDecoded.size} EDDS decoded{project.eddsFailed.size ? ` · ${project.eddsFailed.size} EDDS unsupported` : ""}{dependencyProjects.length ? ` · Dependencies: ${dependencyProjects.length}` : ""}{vanillaProject ? ` · Vanilla: ${vanillaProject.imageSets.size} sets / ${vanillaProject.fontFamilies.size + new Set(vanillaProject.bitmapFonts.values()).size} fonts` : ""}</span>}
 							</div>
 							<div className="left-panel-scroll">
 								<DependencyPanel projects={dependencyProjects} pending={dependencies.pending} notice={dependencies.notice} loading={dependencyLoading} onMove={dependencies.Move} onRemove={dependencies.Remove} onLoadPending={() => void dependencies.LoadPending()} onForgetPending={dependencies.ForgetPending} />
@@ -2220,25 +2253,25 @@ export default function App() {
 							</div>
 						</section>
 					) : (
-						<section className="left-panel hierarchy-panel" role="tabpanel" style={{ minHeight: 0, minWidth: 0 }}>
-							<div className="panel-title split-title"><span>HIERARCHY</span><span>{fileName}</span></div>
+						<section className="left-panel hierarchy-panel" role="tabpanel">
 							<div className="left-panel-scroll hierarchy-scroll">
-								<WidgetTree nodes={document.roots} selected={selected} selectedIds={selectedIds} onSelect={SelectNode} onReparent={ReparentNode} onReorder={ReorderSiblingNode} onMove={MoveNode} onGetParentOptions={(node) => GetReparentTargets(document.roots, node).map((target) => ({ id: target.id, label: (GetWidgetHierarchyPath(document.roots, target.id) ?? [GetWidgetDisplayName(target)]).join(" › "), type: target.type }))} onCopy={(node) => { SelectNode(node); CopySelected(node); }} onPasteChild={(node) => { SelectNode(node); PasteWidgetAsChild(node); }} onDuplicate={(node) => DuplicateSelected(node)} onDelete={(node) => DeleteSelected(node)} />
-								<RenderStatus nodes={document.roots} />
+								<WidgetTree widgetCount={widgetCount} nodes={document.roots} selected={selected} selectedIds={selectedIds} onSelect={SelectNode} onReparent={ReparentNode} onReorder={ReorderSiblingNode} onMove={MoveNode} onGetParentOptions={(node) => GetReparentTargets(document.roots, node).map((target) => ({ id: target.id, label: (GetWidgetHierarchyPath(document.roots, target.id) ?? [GetWidgetDisplayName(target)]).join(" › "), type: target.type }))} onCopy={(node) => { SelectNode(node); CopySelected(node); }} onPasteChild={(node) => { SelectNode(node); PasteWidgetAsChild(node); }} onDuplicate={(node) => DuplicateSelected(node)} onDelete={(node) => DeleteSelected(node)} />
 							</div>
+							<RenderStatus nodes={document.roots} />
+							<div className="nih-panel-footer">Ctrl + click to multi-select</div>
 						</section>
 					)}
 				</aside>
 
 				<div className="workspace-resizer vertical-resizer" title="Drag to resize Project / Hierarchy panels" onPointerDown={(event) => BeginResize("left", event)} onDoubleClick={() => setLeftWidth(DEFAULT_LEFT_WIDTH)} />
 
-				<section className="center-column" style={{ gridTemplateRows: workspaceStarted ? "36px 34px minmax(0, 1fr)" : "minmax(0, 1fr)" }}>
+				<section className="center-column" style={{ gridTemplateRows: !workspaceStarted ? "minmax(0, 1fr)" : editorMode === "code" ? "38px 44px minmax(0, 1fr)" : problemsOpen ? "38px 44px minmax(0, 1fr) minmax(160px, 35%) 30px" : "38px 44px minmax(0, 1fr) 30px" }}>
 					{!workspaceStarted ? (
 						<div className="welcome-screen">
 							<div className="welcome-card">
-								<div className="welcome-kicker">NIH LAYOUT STUDIO</div>
-								<h1>DayZ / Enfusion layout editing in your browser</h1>
-								<p className="welcome-intro">Open a project or layout to begin. Files stay on your device and are processed locally in the browser.</p>
+								<header className="welcome-card-header"><h1>Open a project or layout</h1></header>
+								<div className="welcome-card-body">
+								<p className="welcome-intro">Work directly with your existing DayZ mod workspace. Files stay on your device.</p>
 								<div className="welcome-actions">
 									<button className="welcome-action primary" onClick={() => void OpenLocalProject()} disabled={projectLoading || !sourceAccessSupported} title={!sourceAccessSupported ? "Source mode requires the File System Access API. Use Project Upload instead." : undefined}>
 										<strong>Open Project (Source)</strong>
@@ -2257,10 +2290,9 @@ export default function App() {
 										<span>Explore a neutral example layout</span>
 									</button>
 								</div>
-								<button className="welcome-start-blank" onClick={StartBlankLayout}>Start Blank Layout — open an empty editor</button>
 								<div className="welcome-resource-section">
 									<div>
-										<strong>Optional resources</strong>
+										<div className="welcome-section-label">Optional resources</div>
 										<span>Load dependencies or vanilla GUI resources to populate styles, fonts, imagesets, and previews.</span>
 									</div>
 									<div className="welcome-resource-actions">
@@ -2270,29 +2302,33 @@ export default function App() {
 										{sourceAccessSupported && <button onClick={() => void OpenLocalVanillaGui()} disabled={vanillaLoading || !!vanillaProject}>Vanilla GUI (Source)</button>}
 									</div>
 								</div>
-								<div className="welcome-local-note">LOCAL PROCESSING · Selected files are not uploaded to an NIH server.</div>
+								</div>
+								<footer className="welcome-card-footer">
+									<span>Local processing. Selected files are not uploaded to an NIH server.</span>
+									<button onClick={StartBlankLayout}>Start Blank Layout</button>
+								</footer>
 							</div>
 						</div>
 					) : (<>
 					<div className="nih-document-strip" aria-label="Open layout">
 						<div className="nih-document-tab" aria-current="page" title={activeProjectPath ?? fileName}>
-							<span className="nih-file-indicator" aria-hidden="true" />
 							<span className="nih-document-filename">{fileName}</span>
 							{dirty && <span className="nih-unsaved-dot" title="Unsaved changes">●</span>}
 						</div>
 					</div>
 					<div className="preview-header">
-						<div role="tablist" aria-label="Editor view" style={{ display: "flex", gap: 4, alignItems: "center" }}>
-							<button role="tab" aria-selected={editorMode === "design"} onClick={() => setEditorMode("design")} style={{ fontWeight: editorMode === "design" ? 700 : 400 }}>DESIGN</button>
-							<button role="tab" aria-selected={editorMode === "code"} onClick={() => setEditorMode("code")} style={{ fontWeight: editorMode === "code" ? 700 : 400 }}>CODE</button>
+						<div className="nih-mode-tabs" role="tablist" aria-label="Editor view">
+							<button role="tab" aria-selected={editorMode === "design"} onClick={() => setEditorMode("design")}>Design</button>
+							<button role="tab" aria-selected={editorMode === "code"} onClick={() => setEditorMode("code")}>Code</button>
 						</div>
 						<div className="preview-controls" style={{ display: editorMode === "design" ? undefined : "none" }}>
-							<span>{resolution.label}</span>
-							<span className="preview-hint">Wheel to zoom</span>
+							<select aria-label="Preview resolution" value={resolutionIndex} onChange={(event) => setResolutionIndex(Number(event.target.value))}>
+								{resolutions.map((item, index) => <option value={index} key={item.label}>{item.label}</option>)}
+							</select>
+							<button className="fit-button" title="Fit layout to preview" onClick={FitPreview}><Scan size={16} />Fit</button>
 							<button className="zoom-button" title="Zoom out" onClick={() => SetZoomAtPoint(zoom / 1.15)}>−</button>
 							<button className="zoom-value" title="Reset zoom" onClick={() => SetZoomAtPoint(DEFAULT_ZOOM)}>{Math.round(zoom * 100)}%</button>
 							<button className="zoom-button" title="Zoom in" onClick={() => SetZoomAtPoint(zoom * 1.15)}>+</button>
-							<button className="fit-button" title="Fit layout to preview" onClick={FitPreview}>Fit</button>
 						</div>
 					</div>
 					<div ref={previewRef} className="preview-viewport" style={{ display: editorMode === "design" ? undefined : "none", minHeight: 0 }} onWheel={HandlePreviewWheel}>
@@ -2305,40 +2341,35 @@ export default function App() {
 					<div className="source-pane" style={{ display: editorMode === "code" ? "flex" : "none", flexDirection: "column", minHeight: 0, height: "100%", overflow: "hidden" }}>
 						<div className="panel-title source-title source-tabs">
 							<div className="source-tab-buttons">
-								<button className={sourceTab === "source" ? "active" : ""} onClick={() => setSourceTab("source")}>SOURCE</button>
-								<button className={sourceTab === "problems" ? "active" : ""} onClick={() => setSourceTab("problems")}>PROBLEMS {problemCount > 0 ? `(${problemCount})` : ""}</button>
+								<button className={sourceTab === "source" ? "active" : ""} onClick={() => setSourceTab("source")}>Source</button>
+								<button className={sourceTab === "problems" ? "active" : ""} onClick={() => setSourceTab("problems")}>Problems{problemCount > 0 ? ` ${problemCount}` : ""}</button>
 							</div>
 							<span>{activeProjectPath ?? fileName}</span>
 						</div>
 						{sourceTab === "source" ? <>
 							<textarea aria-label="Layout source" value={source} onChange={(event) => { setSource(event.target.value); setDirty(event.target.value !== savedSourceRef.current); }} spellCheck={false} style={{ flex: "1 1 0", minHeight: 0, width: "100%", boxSizing: "border-box", resize: "none" }} />
 							{parseError && <div className="error">{parseError}</div>}
-						</> : <div className="problems-pane" style={{ flex: "1 1 0", minHeight: 0, overflowY: "auto" }}>
-							<div className="problems-toolbar"><span>{problemCount === 0 ? "No issues detected by current checks." : `${layoutProblems.length} formatting · ${resourceProblems.length} missing resources · ${nativeCompatibilityWarnings.length} native compatibility`}</span><button disabled={!layoutProblems.some((problem) => problem.canNormalize)} onClick={NormalizeAllFormatting}>Normalize All</button></div>
-							{[...resourceProblems, ...layoutProblems].map((problem, index) => <div className={`problem-row ${problem.severity}`} key={`${problem.line}-${problem.message}-${index}`}>
-								<div className="problem-main"><b>Line {problem.line}</b><span>{problem.message}</span></div>
-								{problem.detail && <div className="problem-detail">{problem.detail}</div>}
-								{problem.canNormalize && <button onClick={() => NormalizeProblem(problem)}>Normalize Line</button>}
-							</div>)}
-							{nativeCompatibilityWarnings.length > 0 && (
-								<section className="native-compatibility-problems" aria-label="Native compatibility warnings">
-									<div className="native-compatibility-problems-heading">
-										Native loader compatibility · {nativeCompatibilityWarnings.length} warning{nativeCompatibilityWarnings.length === 1 ? "" : "s"}
-									</div>
-									<p>Native DayZ tests found class/property-order risks. These findings are read-only. Normalizing formatting does not repair them.</p>
-									<NativeCompatibilityWarnings warnings={nativeCompatibilityWarnings} />
-								</section>
-							)}
-						</div>}
+						</> : problemsPanel}
 					</div>
-				
+					{editorMode === "design" && problemsOpen && (
+						<section className="nih-problems-dock" aria-label="Problems">
+							<div className="nih-problems-dock-header"><span>Problems {problemCount}</span><button className="icon-button" aria-label="Close problems" onClick={() => setProblemsOpen(false)}><X size={16} /></button></div>
+							{problemsPanel}
+						</section>
+					)}
+					{editorMode === "design" && (
+						<div className="nih-breadcrumb">
+							<span>{selected ? (GetWidgetHierarchyPath(document.roots, selected.id) ?? []).join("   ›   ") : "No widget selected"}</span>
+							<span>Scroll to zoom</span>
+						</div>
+					)}
 					</>)}
-</section>
+				</section>
 
 				<div className="workspace-resizer vertical-resizer" title="Drag to resize Properties" onPointerDown={(event) => BeginResize("right", event)} onDoubleClick={() => setRightWidth(DEFAULT_RIGHT_WIDTH)} />
 
 				<aside className="panel properties-panel">
-					<div className="panel-title">PROPERTIES</div>
+					<div className="panel-title">Properties<span>{widgetCount} widget{widgetCount === 1 ? "" : "s"}</span></div>
 					<div className="properties-panel-scroll">
 						<PropertyInspector node={selected} onRename={RenameNode} onPropertyChange={UpdateProperty} onAddProperty={UpdateProperty}
 						onDeleteProperty={DeleteProperty} fontOptions={fontOptions} imageSetOptions={imageSetOptions} styleOptions={styleOptions} />
@@ -2346,14 +2377,15 @@ export default function App() {
 				</aside>
 			</main>
 			<footer className="nih-statusbar" role="status" aria-label="Editor status">
-				<span className="nih-statusbar-mode">Enfusion native preview</span>
-				<span>{resolution.label}</span>
-				<span>{Math.round(zoom * 100)}% zoom</span>
+				<span className="nih-statusbar-mode" data-native-status={nativeStatus.phase}>Enfusion {nativeStatus.phase}</span>
+				<span className="nih-statusbar-mono">{resolution.label}</span>
+				<span className="nih-statusbar-mono">{Math.round(zoom * 100)}%</span>
+				<span>{widgetCount} widget{widgetCount === 1 ? "" : "s"}</span>
 				<span>{selectedIds.length > 1 ? `${selectedIds.length} selected` : selected ? `${GetWidgetDisplayName(selected)} · ${selected.type}` : "No widget selected"}</span>
 				<span className="nih-statusbar-spacer" />
-				{nativeCompatibilityWarnings.length > 0 && <span className="nih-status-warning">{nativeCompatibilityWarnings.length} native warning{nativeCompatibilityWarnings.length === 1 ? "" : "s"}</span>}
 				{dirty && <span className="nih-status-warning">Unsaved changes</span>}
-				<span className="nih-statusbar-validation">{parseError ? "Source needs review" : "Source parsed"}</span>
+				{problemCount > 0 && workspaceStarted && <button className="nih-statusbar-button nih-status-warning" title="Show problems" onClick={() => { if (editorMode === "code") setSourceTab("problems"); else setProblemsOpen((value) => !value); }}>▲&nbsp; {problemCount} problem{problemCount === 1 ? "" : "s"}</button>}
+				<span className={`nih-statusbar-validation ${parseError ? "is-bad" : ""}`}>{parseError ? "✕  Source needs review" : "✓  Layout parsed"}</span>
 			</footer>
 			{contextMenu && (() => {
 				const node = FindNodeById(document.roots, contextMenu.nodeId);
@@ -2368,24 +2400,26 @@ export default function App() {
 			})()}
 
 			{textureToolOpen && (
-				<div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) CloseTextureTool(); }}>
-					<div className="texture-tool-dialog">
-						<div className="texture-tool-title">PNG/TGA → EDDS</div>
-						<label className="texture-tool-file">
-							<span>Source</span>
-							<input type="file" accept=".png,.tga,image/png" disabled={textureToolBusy} onChange={(event) => { const file = event.target.files?.[0] ?? null; setTextureToolFile(file); setTextureToolProjectPath(null); setTextureToolStatus(null); }} />
-							<strong>{textureToolFile?.name ?? "Choose a PNG or TGA file"}</strong>
-						</label>
-						<label className="texture-tool-row"><span>Format</span><select value={textureToolFormat} disabled={textureToolBusy} onChange={(event) => setTextureToolFormat(event.target.value as EddsPixelFormat)}><option value="bgra8">BGRA8 — lossless UI default</option><option value="dxt5">DXT5 / BC3 — alpha + compression</option><option value="dxt1">DXT1 / BC1 — compression, no smooth alpha</option></select></label>
-						<label className="texture-tool-check"><input type="checkbox" checked={textureToolMipmaps} disabled={textureToolBusy} onChange={(event) => setTextureToolMipmaps(event.target.checked)} /> Generate full mip chain <span className="texture-tool-muted">(single mip is the UI default)</span></label>
-						<div className="texture-tool-note">EDDS output uses native COPY blocks. BGRA8 preserves source pixels; DXT1/DXT5 use the built-in block compressor. In writable project-source mode, Project-tree conversions are saved beside the source image and resources are refreshed automatically.</div>
-						{textureToolStatus && <div className="texture-tool-status">{textureToolStatus}</div>}
-						<div className="texture-tool-actions">
-							<button onClick={CloseTextureTool} disabled={textureToolBusy}>Close</button>
-							<button className="primary" onClick={() => void ConvertTextureToEdds()} disabled={textureToolBusy || !textureToolFile}>{textureToolBusy ? "Converting…" : projectDirectoryHandleRef.current && textureToolProjectPath ? "Convert + Save to Project" : "Convert + Export"}</button>
-						</div>
-					</div>
-				</div>
+				<Dialog
+					title="Convert to EDDS"
+					subtitle="Turn a PNG or TGA image into a DayZ texture."
+					busy={textureToolBusy}
+					onClose={CloseTextureTool}
+					footer={<>
+						<button onClick={CloseTextureTool} disabled={textureToolBusy}>Close</button>
+						<button className="primary" onClick={() => void ConvertTextureToEdds()} disabled={textureToolBusy || !textureToolFile}>{textureToolBusy ? "Converting…" : projectDirectoryHandleRef.current && textureToolProjectPath ? "Convert + Save to Project" : "Convert + Export"}</button>
+					</>}
+				>
+					<label className="texture-tool-file">
+						<span>Source</span>
+						<input type="file" accept=".png,.tga,image/png" disabled={textureToolBusy} onChange={(event) => { const file = event.target.files?.[0] ?? null; setTextureToolFile(file); setTextureToolProjectPath(null); setTextureToolStatus(null); }} />
+						<strong>{textureToolFile?.name ?? "Choose a PNG or TGA file"}</strong>
+					</label>
+					<label className="texture-tool-row"><span>Format</span><select value={textureToolFormat} disabled={textureToolBusy} onChange={(event) => setTextureToolFormat(event.target.value as EddsPixelFormat)}><option value="bgra8">BGRA8 — lossless UI default</option><option value="dxt5">DXT5 / BC3 — alpha + compression</option><option value="dxt1">DXT1 / BC1 — compression, no smooth alpha</option></select></label>
+					<label className="texture-tool-check"><input type="checkbox" checked={textureToolMipmaps} disabled={textureToolBusy} onChange={(event) => setTextureToolMipmaps(event.target.checked)} /> Generate full mip chain <span className="texture-tool-muted">(single mip is the UI default)</span></label>
+					<div className="texture-tool-note">EDDS output uses native COPY blocks. BGRA8 preserves source pixels; DXT1/DXT5 use the built-in block compressor. In writable project-source mode, Project-tree conversions are saved beside the source image and resources are refreshed automatically.</div>
+					{textureToolStatus && <div className="texture-tool-status">{textureToolStatus}</div>}
+				</Dialog>
 			)}
 
 			{pendingLayoutOutput && (
@@ -2421,21 +2455,26 @@ export default function App() {
 				}}
 			/>}
 			{imageSetToolOpen && (
-				<div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget && !imageSetBusy) setImageSetToolOpen(false); }}>
-					<div className="texture-tool-dialog imageset-tool-dialog">
-						<div className="texture-tool-title">Imageset / Atlas Builder</div>
-						<label className="texture-tool-file"><span>Source images</span><input type="file" multiple accept=".png,.tga,image/png" disabled={imageSetBusy} onChange={(event) => { const files = Array.from(event.target.files ?? []); setImageSetFiles(files); setImageSetFlags(Object.fromEntries(files.map((file) => [`${file.name}:${file.size}:${file.lastModified}`, 0]))); setImageSetStatus(null); }} /><strong>{imageSetFiles.length ? `${imageSetFiles.length} image${imageSetFiles.length === 1 ? "" : "s"} selected` : "Choose PNG/TGA files"}</strong></label>
-						<label className="texture-tool-row"><span>Imageset name</span><input value={imageSetName} disabled={imageSetBusy} onChange={(event) => setImageSetName(event.target.value)} /></label>
-						{projectDirectoryHandleRef.current && <label className="texture-tool-row"><span>Project output folder</span><input value={imageSetOutputFolder} disabled={imageSetBusy} onChange={(event) => setImageSetOutputFolder(event.target.value)} placeholder="GUI/Imagesets" /></label>}
-						<label className="texture-tool-row"><span>Atlas padding</span><input type="number" min="0" max="32" value={imageSetPadding} disabled={imageSetBusy} onChange={(event) => setImageSetPadding(Math.max(0, Math.min(32, Number(event.target.value) || 0)))} /></label>
-						<label className="texture-tool-row"><span>Format</span><select value={imageSetFormat} disabled={imageSetBusy} onChange={(event) => setImageSetFormat(event.target.value as EddsPixelFormat)}><option value="bgra8">BGRA8 — lossless UI default</option><option value="dxt5">DXT5 / BC3 — alpha + compression</option><option value="dxt1">DXT1 / BC1 — compression, no smooth alpha</option></select></label>
-						<label className="texture-tool-check"><input type="checkbox" checked={imageSetMipmaps} disabled={imageSetBusy} onChange={(event) => setImageSetMipmaps(event.target.checked)} /> Generate full mip chain <span className="texture-tool-muted">(single mip is the UI default)</span></label>
-						<div className="texture-tool-note">Files are packed into power-of-two atlases capped at 4096×4096. If the sprites do not fit in one atlas, the builder automatically creates numbered sets such as Name_1, Name_2, etc. Sprite names come from filenames and are made unique automatically.</div>
-						{imageSetFiles.length > 0 && <div className="imageset-file-list imageset-source-list">{imageSetFiles.map((file) => { const key = `${file.name}:${file.size}:${file.lastModified}`; const flags = imageSetFlags[key] ?? 0; return <div className="imageset-source-row" key={key}><span title={file.name}>{file.name}</span><label title="ISHorizontalTile"><input type="checkbox" checked={(flags & 1) !== 0} disabled={imageSetBusy} onChange={(event) => setImageSetFlags((current) => ({ ...current, [key]: event.target.checked ? flags | 1 : flags & ~1 }))} /> H Tile</label><label title="ISVerticalTile"><input type="checkbox" checked={(flags & 2) !== 0} disabled={imageSetBusy} onChange={(event) => setImageSetFlags((current) => ({ ...current, [key]: event.target.checked ? flags | 2 : flags & ~2 }))} /> V Tile</label><small>Flags {flags}</small></div>; })}</div>}
-						{imageSetStatus && <div className="texture-tool-status">{imageSetStatus}</div>}
-						<div className="texture-tool-actions"><button onClick={() => setImageSetToolOpen(false)} disabled={imageSetBusy}>Close</button><button className="primary" onClick={() => void BuildAtlasImageset()} disabled={imageSetBusy || imageSetFiles.length === 0}>{imageSetBusy ? "Building…" : projectDirectoryHandleRef.current ? "Build + Save to Project" : "Build + Export"}</button></div>
-					</div>
-				</div>
+				<Dialog
+					title="Atlas Builder"
+					subtitle="Pack images into an EDDS atlas with a matching imageset."
+					busy={imageSetBusy}
+					onClose={() => setImageSetToolOpen(false)}
+					footer={<>
+						<button onClick={() => setImageSetToolOpen(false)} disabled={imageSetBusy}>Close</button>
+						<button className="primary" onClick={() => void BuildAtlasImageset()} disabled={imageSetBusy || imageSetFiles.length === 0}>{imageSetBusy ? "Building…" : projectDirectoryHandleRef.current ? "Build + Save to Project" : "Build + Export"}</button>
+					</>}
+				>
+					<label className="texture-tool-file"><span>Source images</span><input type="file" multiple accept=".png,.tga,image/png" disabled={imageSetBusy} onChange={(event) => { const files = Array.from(event.target.files ?? []); setImageSetFiles(files); setImageSetFlags(Object.fromEntries(files.map((file) => [`${file.name}:${file.size}:${file.lastModified}`, 0]))); setImageSetStatus(null); }} /><strong>{imageSetFiles.length ? `${imageSetFiles.length} image${imageSetFiles.length === 1 ? "" : "s"} selected` : "Choose PNG/TGA files"}</strong></label>
+					<label className="texture-tool-row"><span>Imageset name</span><input value={imageSetName} disabled={imageSetBusy} onChange={(event) => setImageSetName(event.target.value)} /></label>
+					{projectDirectoryHandleRef.current && <label className="texture-tool-row"><span>Project output folder</span><input value={imageSetOutputFolder} disabled={imageSetBusy} onChange={(event) => setImageSetOutputFolder(event.target.value)} placeholder="GUI/Imagesets" /></label>}
+					<label className="texture-tool-row"><span>Atlas padding</span><input type="number" min="0" max="32" value={imageSetPadding} disabled={imageSetBusy} onChange={(event) => setImageSetPadding(Math.max(0, Math.min(32, Number(event.target.value) || 0)))} /></label>
+					<label className="texture-tool-row"><span>Format</span><select value={imageSetFormat} disabled={imageSetBusy} onChange={(event) => setImageSetFormat(event.target.value as EddsPixelFormat)}><option value="bgra8">BGRA8 — lossless UI default</option><option value="dxt5">DXT5 / BC3 — alpha + compression</option><option value="dxt1">DXT1 / BC1 — compression, no smooth alpha</option></select></label>
+					<label className="texture-tool-check"><input type="checkbox" checked={imageSetMipmaps} disabled={imageSetBusy} onChange={(event) => setImageSetMipmaps(event.target.checked)} /> Generate full mip chain <span className="texture-tool-muted">(single mip is the UI default)</span></label>
+					<div className="texture-tool-note">Files are packed into power-of-two atlases capped at 4096×4096. If the sprites do not fit in one atlas, the builder automatically creates numbered sets such as Name_1, Name_2, etc. Sprite names come from filenames and are made unique automatically.</div>
+					{imageSetFiles.length > 0 && <div className="imageset-file-list imageset-source-list">{imageSetFiles.map((file) => { const key = `${file.name}:${file.size}:${file.lastModified}`; const flags = imageSetFlags[key] ?? 0; return <div className="imageset-source-row" key={key}><span title={file.name}>{file.name}</span><label title="ISHorizontalTile"><input type="checkbox" checked={(flags & 1) !== 0} disabled={imageSetBusy} onChange={(event) => setImageSetFlags((current) => ({ ...current, [key]: event.target.checked ? flags | 1 : flags & ~1 }))} /> H Tile</label><label title="ISVerticalTile"><input type="checkbox" checked={(flags & 2) !== 0} disabled={imageSetBusy} onChange={(event) => setImageSetFlags((current) => ({ ...current, [key]: event.target.checked ? flags | 2 : flags & ~2 }))} /> V Tile</label><small>Flags {flags}</small></div>; })}</div>}
+					{imageSetStatus && <div className="texture-tool-status">{imageSetStatus}</div>}
+				</Dialog>
 			)}
 
 		</div>

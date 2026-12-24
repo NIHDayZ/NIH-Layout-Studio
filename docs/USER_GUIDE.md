@@ -39,9 +39,11 @@ This guide covers everyday workflows in NIH Layout Studio. For a fast first run,
 
 ![NIH Layout Studio editor with neutral sample and source panel](images/editor-overview.png)
 
-The preview canvas is in the middle, the project and hierarchy panes are on the left, the selected widget's properties are on the right, and source/problems are below the canvas.
+The preview canvas is in the middle, the project and hierarchy panes are on the left, the selected widget's properties are on the right, and **Design** and **Code** above the canvas switch between the preview and the layout source. Click the problem count in the status bar to list problems under the canvas.
 
 ## Loading files
+
+Projects and layouts open from **File**. Dependency mods and vanilla GUI resources load from **Project**. The screenshots here still show the older layout.
 
 ![File menu with upload and source choices for projects, layouts, dependency mods and vanilla GUI](images/file-menu.png)
 

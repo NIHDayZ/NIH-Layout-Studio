@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Finished the Figma redesign: menus moved to the title bar, and the welcome screen, dialogs, menus, hierarchy, inspector, Problems list and status bar now share one theme.
+- `src/chrome.css` is now the only place that defines editor colors. The older olive theme that overrode the Figma palette is gone. Preview and widget colors are unchanged.
+- Dependency and vanilla resource commands moved from **File** to **Project**. The resolution selector sits above the preview.
+- Added title bar buttons for undo, redo and save, and toolbar buttons for smart guides and widget boundaries.
+- Hierarchy branches can be folded. Selecting a widget in the preview or by search unfolds its branch.
+- Problems can be shown under the DESIGN view by clicking the count in the status bar.
+- Fixed Delete and other editor shortcuts acting on the layout while a tool dialog was open.
+- Inter and IBM Plex Mono ship with the app, so text looks the same on every PC.
 - Smart guides: a dragged widget snaps to the edges and centers of its parent and siblings, with a line showing the alignment. Guides win over the grid, and Alt ignores both.
 - Snap to Grid works in the DESIGN view for moving and resizing. Hold Alt to place freely.
 - `LayoutStudio.cmd` reinstalls packages after an update changes them.

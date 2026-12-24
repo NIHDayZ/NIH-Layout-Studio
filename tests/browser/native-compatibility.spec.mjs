@@ -31,7 +31,7 @@ async function ConfirmDownload(page, buttonName) {
 
 test("safe Frame control exports byte-identical source without review",async ({page})=>{
 	const source=await OpenFixture(page,"FrameBase");
-	await page.getByRole("button",{name:/^PROBLEMS/}).click();
+	await page.getByRole("button",{name:/^Problems/}).click();
 	await expect(page.locator(".native-compatibility-entry")).toHaveCount(0);
 	const downloadPromise=page.waitForEvent("download");
 	await OpenExportAs(page);
@@ -42,7 +42,7 @@ test("safe Frame control exports byte-identical source without review",async ({p
 
 test("native child-loss warning is visible and Cancel prevents export, Continue preserves original bytes",async ({page})=>{
 	const source=await OpenFixture(page,"FrameContentBefore0");
-	await page.getByRole("button",{name:/^PROBLEMS/}).click();
+	await page.getByRole("button",{name:/^Problems/}).click();
 	await expect(page.locator(".native-compatibility-entry")).toHaveCount(1);
 	await expect(page.locator(".native-compatibility-entry")).toContainText("FrameContentBefore0");
 	await expect(page.locator(".native-compatibility-entry")).toContainText("Size To Content V");
@@ -53,7 +53,7 @@ test("native child-loss warning is visible and Cancel prevents export, Continue 
 	await expect(review).toHaveCount(0);
 	// The PROBLEMS tab is still selected. Return to SOURCE before inspecting
 	// its textarea; this does not edit or refresh the underlying layout.
-	await page.getByRole("button",{name:"SOURCE",exact:true}).click();
+	await page.getByRole("button",{name:"Source",exact:true}).click();
 	await expect(page.locator(".source-pane textarea")).toHaveValue(source);
 	await OpenExportAs(page);
 	const saved=await ConfirmDownload(page,"Continue Export");
@@ -63,7 +63,7 @@ test("native child-loss warning is visible and Cancel prevents export, Continue 
 
 test("native-safe after-child property exports without a warning or reordering",async ({page})=>{
 	const source=await OpenFixture(page,"FrameContentAfter0");
-	await page.getByRole("button",{name:/^PROBLEMS/}).click();
+	await page.getByRole("button",{name:/^Problems/}).click();
 	await expect(page.locator(".native-compatibility-entry")).toHaveCount(0);
 	const downloadPromise=page.waitForEvent("download");
 	await OpenExportAs(page);
@@ -76,13 +76,13 @@ test("native-safe after-child property exports without a warning or reordering",
 
 test("live source edits clear obsolete warnings without refreshing Canvas, and clean export remains byte-identical",async ({page})=>{
 	const original=await OpenFixture(page,"FrameContentBefore0");
-	await page.getByRole("button",{name:/^PROBLEMS/}).click();
+	await page.getByRole("button",{name:/^Problems/}).click();
 	await expect(page.locator(".native-compatibility-entry")).toHaveCount(1);
-	await page.getByRole("button",{name:"SOURCE",exact:true}).click();
+	await page.getByRole("button",{name:"Source",exact:true}).click();
 	const revised=original.replace('"Size To Content V" 0',"clipchildren 1");
 	expect(revised).not.toBe(original);
 	await page.locator(".source-pane textarea").fill(revised);
-	await page.getByRole("button",{name:/^PROBLEMS/}).click();
+	await page.getByRole("button",{name:/^Problems/}).click();
 	await expect(page.locator(".native-compatibility-entry")).toHaveCount(0);
 	const downloadPromise=page.waitForEvent("download");
 	await OpenExportAs(page);
@@ -104,13 +104,13 @@ test("Ctrl+S works with SOURCE textarea focused and goes through the warning rev
 test("format normalization and native compatibility warnings remain independent in the PROBLEMS tab",async ({page})=>{
 	const original=await OpenFixture(page,"FrameContentBefore0");
 	await page.locator(".source-pane textarea").fill(original.replace("size 190 20","size 190 20 visible 1"));
-	await page.getByRole("button",{name:/^PROBLEMS/}).click();
+	await page.getByRole("button",{name:/^Problems/}).click();
 	await expect(page.locator(".problem-row").filter({hasText:"Multiple properties on one line"})).toHaveCount(1);
 	await expect(page.locator(".native-compatibility-entry.warning")).toHaveCount(1);
 	await page.getByRole("button",{name:"Normalize All"}).click();
 	await expect(page.locator(".problem-row.format")).toHaveCount(0);
 	await expect(page.locator(".native-compatibility-entry.warning")).toHaveCount(1);
-	await page.getByRole("button",{name:"SOURCE",exact:true}).click();
+	await page.getByRole("button",{name:"Source",exact:true}).click();
 	const normalized=await page.locator(".source-pane textarea").inputValue();
 	expect(normalized).toContain('"Size To Content V" 0');
 	expect(normalized).toContain("size 190 20");
