@@ -22,3 +22,7 @@ Thumbs.db
 .grid-layout-test-build/
 
 .dependency-test-build/
+
+# Local test output and evidence
+regression-evidence/
+test-results/

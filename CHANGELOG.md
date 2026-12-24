@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Layout tabs: several layouts can be open at once, each with its own source, selection, undo history and unsaved mark. A file that is already open is shown again instead of opened twice.
+- Opening another layout no longer discards unsaved changes. Closing an unsaved tab, opening another project, or leaving the page asks first.
+- A standalone layout now opens beside the current project instead of closing the project.
+- Added **New Layout** and **Close Layout** to the File menu.
 - Finished the Figma redesign: menus moved to the title bar, and the welcome screen, dialogs, menus, hierarchy, inspector, Problems list and status bar now share one theme.
 - `src/chrome.css` is now the only place that defines editor colors. The older olive theme that overrode the Figma palette is gone. Preview and widget colors are unchanged.
 - Dependency and vanilla resource commands moved from **File** to **Project**. The resolution selector sits above the preview.

@@ -21,6 +21,8 @@ import { FindMissingResources } from "./project/ResourceDiagnostics";
 import { useDependencyWorkspaces } from "./project/useDependencyWorkspaces";
 import { Eye, Grid2x2, Plus, Redo2, Scan, Undo2, X } from "lucide-react";
 import { Dialog } from "./components/Dialog";
+import { LayoutTabs } from "./components/LayoutTabs";
+import { FindOpenTab, GetTabFolder, IsTabDirty, type LayoutTab } from "./model/LayoutTab";
 import { ProblemsPanel } from "./components/ProblemsPanel";
 import { EncodeImageToEdds, type EddsPixelFormat } from "./project/EddsEncoder";
 import { BuildImageSet } from "./project/ImageSetBuilder";
@@ -956,6 +958,20 @@ export default function App() {
 	const [workspaceStarted, setWorkspaceStarted] = useState(false);
 	const savedSourceRef = useRef("");
 	const currentFileHandleRef = useRef<any>(null);
+	// The active layout lives in the state above. Its tab entry is only brought up to
+	// date when another tab takes over, so always read the active layout from liveRef.
+	const [tabs, setTabs] = useState<LayoutTab[]>([]);
+	const [activeTabId, setActiveTabId] = useState<string | null>(null);
+	const [closingTabId, setClosingTabId] = useState<string | null>(null);
+	const [discardRequest, setDiscardRequest] = useState<{ names: string[]; resolve: (discard: boolean) => void } | null>(null);
+	const tabsRef = useRef<LayoutTab[]>([]);
+	const openQueueRef = useRef<Promise<void>>(Promise.resolve());
+	const activeTabIdRef = useRef<string | null>(null);
+	const liveRef = useRef<Omit<LayoutTab, "id"> | null>(null);
+	liveRef.current = {
+		fileName, projectPath: activeProjectPath, source, savedSource: savedSourceRef.current, document, selected, selectedIds,
+		undoStack, redoStack, sourcePreserving, fileHandle: currentFileHandleRef.current, parseError
+	};
 	const projectFileHandlesRef = useRef<Map<string, any>>(new Map());
 	const projectDirectoryHandleRef = useRef<any>(null);
 	const fileRef = useRef<HTMLInputElement>(null);
@@ -1016,7 +1032,153 @@ export default function App() {
 		}
 		window.addEventListener("keydown", OnKeyDown);
 		return () => window.removeEventListener("keydown", OnKeyDown);
-	}, [undoStack, redoStack, selected, selectedIds, document, source, dirty, localSourceMode, copiedWidget, pendingLayoutOutput, nativeCompatibilityWarnings]);
+	}, [undoStack, redoStack, selected, selectedIds, document, source, dirty, localSourceMode, copiedWidget, pendingLayoutOutput, nativeCompatibilityWarnings, activeTabId]);
+
+	const hasUnsavedTabs = dirty || tabs.some((tab) => tab.id !== activeTabId && IsTabDirty(tab));
+	useEffect(() => {
+		if (!hasUnsavedTabs)
+			return;
+		function OnBeforeUnload(event: BeforeUnloadEvent) { event.preventDefault(); }
+		window.addEventListener("beforeunload", OnBeforeUnload);
+		return () => window.removeEventListener("beforeunload", OnBeforeUnload);
+	}, [hasUnsavedTabs]);
+
+	function UpdateTabs(next: LayoutTab[]) {
+		tabsRef.current = next;
+		setTabs(next);
+	}
+
+	function SetActiveTab(id: string | null) {
+		activeTabIdRef.current = id;
+		setActiveTabId(id);
+	}
+
+	function CreateTab(name: string, text: string, projectPath: string | null = null, fileHandle: any = null): LayoutTab {
+		let parsed = parser.Parse("");
+		let error: string | null = null;
+		try {
+			parsed = parser.Parse(text);
+		} catch (reason) {
+			error = reason instanceof Error ? reason.message : String(reason);
+		}
+		return {
+			id: crypto.randomUUID(), fileName: name, projectPath, source: text, savedSource: text, document: parsed, selected: null, selectedIds: [],
+			undoStack: [], redoStack: [], sourcePreserving: true, fileHandle, parseError: error
+		};
+	}
+
+	function StoreActiveTab() {
+		const live = liveRef.current;
+		if (live && activeTabIdRef.current)
+			UpdateTabs(tabsRef.current.map((tab) => tab.id === activeTabIdRef.current ? { ...live, savedSource: savedSourceRef.current, fileHandle: currentFileHandleRef.current, id: tab.id } : tab));
+	}
+
+	function ShowTab(tab: LayoutTab) {
+		savedSourceRef.current = tab.savedSource;
+		currentFileHandleRef.current = tab.fileHandle;
+		liveRef.current = tab;
+		SetActiveTab(tab.id);
+		setFileName(tab.fileName);
+		setActiveProjectPath(tab.projectPath);
+		setSource(tab.source);
+		setDocument(tab.document);
+		setSelected(tab.selected);
+		setSelectedIds(tab.selectedIds);
+		setUndoStack(tab.undoStack);
+		setRedoStack(tab.redoStack);
+		setSourcePreserving(tab.sourcePreserving);
+		setDirty(IsTabDirty(tab));
+		setLocalSourceMode(!!tab.fileHandle);
+		setParseError(tab.parseError);
+		setContextMenu(null);
+	}
+
+	function ActivateTab(id: string) {
+		if (id === activeTabIdRef.current)
+			return;
+		StoreActiveTab();
+		const tab = tabsRef.current.find((item) => item.id === id);
+		if (tab)
+			ShowTab(tab);
+	}
+
+	function AddTab(tab: LayoutTab) {
+		StoreActiveTab();
+		UpdateTabs([...tabsRef.current, tab]);
+		ShowTab(tab);
+		setInitialFitRequest((current) => current + 1);
+		setWorkspaceStarted(true);
+	}
+
+	function RemoveTab(id: string) {
+		const index = tabsRef.current.findIndex((tab) => tab.id === id);
+		if (index < 0)
+			return;
+		const remaining = tabsRef.current.filter((tab) => tab.id !== id);
+		UpdateTabs(remaining);
+		if (id !== activeTabIdRef.current)
+			return;
+		if (remaining.length > 0) {
+			ShowTab(remaining[Math.min(index, remaining.length - 1)]);
+			return;
+		}
+		ShowTab(CreateTab("Untitled.layout", ""));
+		SetActiveTab(null);
+		setWorkspaceStarted(false);
+	}
+
+	function CloseTab(id: string) {
+		StoreActiveTab();
+		const tab = tabsRef.current.find((item) => item.id === id);
+		if (!tab)
+			return;
+		if (!IsTabDirty(tab)) {
+			RemoveTab(id);
+			return;
+		}
+		// Show the layout being asked about, which also makes it the one Save writes.
+		ActivateTab(id);
+		setClosingTabId(id);
+	}
+
+	async function SaveAndCloseTab() {
+		const id = closingTabId;
+		setClosingTabId(null);
+		if (!id)
+			return;
+		if (nativeCompatibilityWarnings.length > 0) {
+			// The review comes first. The tab stays open so nothing is lost if it is cancelled.
+			RequestLayoutOutput("save");
+			return;
+		}
+		if (await SaveCurrent())
+			RemoveTab(id);
+	}
+
+	/** Asks before unsaved layouts are closed. Resolves true when it is fine to go on. */
+	function ConfirmCloseAllTabs(): Promise<boolean> {
+		StoreActiveTab();
+		const names = tabsRef.current.filter(IsTabDirty).map((tab) => tab.fileName);
+		if (names.length === 0)
+			return Promise.resolve(true);
+		return new Promise((resolve) => setDiscardRequest({ names, resolve }));
+	}
+
+	function AnswerDiscardRequest(discard: boolean) {
+		discardRequest?.resolve(discard);
+		setDiscardRequest(null);
+	}
+
+	/** Open layouts belong to one project, so a new project starts with its own tabs. */
+	async function StartProjectTabs(nextProject: ProjectWorkspaceModel) {
+		UpdateTabs([]);
+		SetActiveTab(null);
+		const firstLayout = nextProject.files.find((file) => file.extension === ".layout");
+		if (firstLayout)
+			await OpenFile(firstLayout.file, firstLayout.path, projectFileHandlesRef.current.get(firstLayout.path.toLowerCase()) ?? null);
+		else
+			AddTab(CreateTab("Untitled.layout", ""));
+	}
 
 	function ParseSource(nextSource = source) {
 		try {
@@ -1040,8 +1202,11 @@ export default function App() {
 			return;
 		}
 		try {
+			const tabId = activeTabIdRef.current;
 			const file = await handle.getFile();
 			const text = await file.text();
+			if (tabId !== activeTabIdRef.current)
+				return;
 			setFileName(file.name);
 			setSource(text);
 			savedSourceRef.current = text;
@@ -1053,39 +1218,43 @@ export default function App() {
 		}
 	}
 
-	async function OpenFile(file: File, projectPath: string | null = null, fileHandle: any = null) {
+	/** Opens one file at a time, so a double click cannot open the same file twice. */
+	function OpenFile(file: File, projectPath: string | null = null, fileHandle: any = null): Promise<void> {
+		const opened = openQueueRef.current.then(() => OpenFileTab(file, projectPath, fileHandle));
+		openQueueRef.current = opened.catch(() => {});
+		return opened;
+	}
+
+	async function OpenFileTab(file: File, projectPath: string | null, fileHandle: any) {
 		const text = await file.text();
-		setInitialFitRequest((current) => current + 1);
-		setWorkspaceStarted(true);
-		setFileName(file.name);
-		setActiveProjectPath(projectPath);
-		setSource(text);
-		savedSourceRef.current = text;
-		setDirty(false);
-		setSourcePreserving(true);
-		currentFileHandleRef.current = fileHandle;
-		setLocalSourceMode(!!fileHandle);
-		ParseSource(text);
+		const existing = await FindOpenTab(tabsRef.current, projectPath, fileHandle);
+		if (!existing) {
+			AddTab(CreateTab(file.name, text, projectPath, fileHandle));
+			return;
+		}
+		ActivateTab(existing.id);
+		const live = liveRef.current;
+		// Pick up changes made outside the studio, but never replace unsaved work.
+		if (live && !IsTabDirty(live) && live.source !== text)
+			ShowTab({ ...CreateTab(file.name, text, live.projectPath, live.fileHandle), id: existing.id });
 	}
 
 	async function OpenProjectFiles(files: File[]) {
 		if (files.length === 0)
 			return;
-		setPartialProjectMode(false);
-		projectFileHandlesRef.current = new Map();
-		projectDirectoryHandleRef.current = null;
-		currentFileHandleRef.current = null;
-		setLocalSourceMode(false);
-		setTextureProgress((previous) => ({ ...previous, project: null }));
-			setProjectLoading(true);
 		try {
+			if (!await ConfirmCloseAllTabs())
+				return;
+			setTextureProgress((previous) => ({ ...previous, project: null }));
+			setProjectLoading(true);
 			const nextProject = await BuildProjectWorkspace(files, TrackTextures("project"));
+			setPartialProjectMode(false);
+			projectFileHandlesRef.current = new Map();
+			projectDirectoryHandleRef.current = null;
 			setProject(nextProject);
 			setWorkspaceStarted(true);
 			void dependencies.BeginProject(null);
-			const firstLayout = nextProject.files.find((file) => file.extension === ".layout");
-			if (firstLayout)
-				await OpenFile(firstLayout.file, firstLayout.path);
+			await StartProjectTabs(nextProject);
 		} finally {
 			setProjectLoading(false);
 			if (folderRef.current)
@@ -1195,6 +1364,11 @@ export default function App() {
 			const nextSelected = selectType && selectName ? FindNodeByTypeAndName(parsed.roots, selectType, selectName) : null;
 			setSelected(nextSelected);
 			setSelectedIds(nextSelected ? [nextSelected.id] : []);
+			if (!activeTabIdRef.current) {
+				const tab = CreateTab(fileName, "");
+				UpdateTabs([tab]);
+				SetActiveTab(tab.id);
+			}
 			setWorkspaceStarted(true);
 			setParseError(null);
 		} catch (error) {
@@ -1642,6 +1816,8 @@ export default function App() {
 		}
 		try {
 			const directoryHandle = await picker({ mode: "readwrite" });
+			if (!await ConfirmCloseAllTabs())
+				return;
 			setTextureProgress((previous) => ({ ...previous, project: null }));
 			setProjectLoading(true);
 			const collected = await CollectDirectoryFiles(directoryHandle, directoryHandle.name || "Project", false, true);
@@ -1656,11 +1832,8 @@ export default function App() {
 			setPartialProjectMode(collected.partialRoot);
 			setProject(nextProject);
 			setWorkspaceStarted(true);
-			setLocalSourceMode(!collected.partialRoot);
 			void dependencies.BeginProject(directoryHandle);
-			const firstLayout = nextProject.files.find((file) => file.extension === ".layout");
-			if (firstLayout)
-				await OpenFile(firstLayout.file, firstLayout.path, collected.handles.get(firstLayout.path.toLowerCase()) ?? null);
+			await StartProjectTabs(nextProject);
 			if (collected.partialRoot) {
 				const warning = `PARTIAL PROJECT ROOT: ${nextProject.files.length} accessible files recovered; ${collected.skipped.length} enumeration warning(s). Individual recovered layouts may be saved; project-wide writes are disabled.`;
 				console.warn("[NIH Layout Studio][ProjectImport] stage=partial-root-committed", { root: directoryHandle.name, files: nextProject.files.length, skipped: collected.skipped, warning });
@@ -1694,41 +1867,11 @@ export default function App() {
 	}
 
 	function StartBlankLayout() {
-		setPartialProjectMode(false);
-		setInitialFitRequest((current) => current + 1);
-		setProject(null);
-		void dependencies.BeginProject(null);
-		projectFileHandlesRef.current = new Map();
-		projectDirectoryHandleRef.current = null;
-		currentFileHandleRef.current = null;
-		setLocalSourceMode(false);
-		setActiveProjectPath(null);
-		setFileName("Untitled.layout");
-		setSource("");
-		savedSourceRef.current = "";
-		setDirty(false);
-		setSourcePreserving(true);
-		setWorkspaceStarted(true);
-		ParseSource("");
+		AddTab(CreateTab("Untitled.layout", ""));
 	}
 
 	function LoadSampleLayout() {
-		setPartialProjectMode(false);
-		setInitialFitRequest((current) => current + 1);
-		setProject(null);
-		void dependencies.BeginProject(null);
-		projectFileHandlesRef.current = new Map();
-		projectDirectoryHandleRef.current = null;
-		currentFileHandleRef.current = null;
-		setLocalSourceMode(false);
-		setActiveProjectPath(null);
-		setFileName("Sample.layout");
-		setSource(sampleLayout);
-		savedSourceRef.current = sampleLayout;
-		setDirty(false);
-		setSourcePreserving(true);
-		setWorkspaceStarted(true);
-		ParseSource(sampleLayout);
+		AddTab(CreateTab("Sample.layout", sampleLayout));
 	}
 
 	function OpenTextureTool(file?: File, projectPath: string | null = null) {
@@ -1906,11 +2049,7 @@ export default function App() {
 			});
 			if (!handle)
 				return;
-			const file = await handle.getFile();
-			setProject(null);
-			void dependencies.BeginProject(null);
-			projectFileHandlesRef.current = new Map();
-			await OpenFile(file, null, handle);
+			await OpenFile(await handle.getFile(), null, handle);
 		} catch (error) {
 			if ((error as DOMException)?.name !== "AbortError")
 				setParseError(error instanceof Error ? error.message : String(error));
@@ -1944,27 +2083,36 @@ export default function App() {
 			DownloadLayout();
 	}
 
-	async function SaveCurrent() {
+	/** Returns whether the layout was written or handed to the browser as a download. */
+	async function SaveCurrent(): Promise<boolean> {
 		try {
 			parser.Parse(source);
 		} catch (error) {
 			setParseError(`Save blocked: ${error instanceof Error ? error.message : String(error)}`);
-			return;
+			return false;
 		}
 		const handle = currentFileHandleRef.current;
 		if (!handle) {
 			DownloadLayout();
-			return;
+			return true;
 		}
+		const tabId = activeTabIdRef.current;
 		try {
 			const writable = await handle.createWritable();
 			await writable.write(source);
 			await writable.close();
-			savedSourceRef.current = source;
-			setDirty(false);
 		} catch (error) {
 			setParseError(error instanceof Error ? error.message : String(error));
+			return false;
 		}
+		// Another tab may be active, or this one edited further, by the time the write ends.
+		if (tabId === activeTabIdRef.current) {
+			savedSourceRef.current = source;
+			setDirty(liveRef.current?.source !== source);
+			return liveRef.current?.source === source;
+		}
+		UpdateTabs(tabsRef.current.map((tab) => tab.id === tabId ? { ...tab, savedSource: source } : tab));
+		return tabsRef.current.some((tab) => tab.id === tabId && !IsTabDirty(tab));
 	}
 
 	function DownloadLayout() {
@@ -2085,6 +2233,7 @@ export default function App() {
 	const activeLoadLabel = activeLoadKind === "project" ? "Loading project files and indexing resources…" : activeLoadKind === "dependency" ? "Indexing dependency resources…" : activeLoadKind === "vanilla" ? "Indexing vanilla GUI resources…" : "";
 	const activeLoadMessage = activeLoadLabel + (activeTextureProgress && activeTextureProgress.total > 0 ? ` · Decoding textures (${activeTextureProgress.completed}/${activeTextureProgress.total})` : "");
 
+	const openTabs = tabs.map((tab) => tab.id === activeTabId ? { ...tab, fileName, projectPath: activeProjectPath } : tab);
 	const problemsPanel = (
 		<ProblemsPanel
 			problems={[...resourceProblems, ...layoutProblems]}
@@ -2113,6 +2262,9 @@ export default function App() {
 					<details className="toolbar-menu" onToggle={OnToolbarMenuToggle}>
 						<summary>File</summary>
 						<div className="toolbar-menu-popover">
+							<button onClick={() => { CloseToolbarMenus(); StartBlankLayout(); }}>New Layout</button>
+							<button disabled={!activeTabId} onClick={() => { CloseToolbarMenus(); if (activeTabId) CloseTab(activeTabId); }}>Close Layout</button>
+							<div className="toolbar-menu-separator" />
 							<div className="toolbar-menu-label">Open</div>
 							<button onClick={() => { CloseToolbarMenus(); folderRef.current?.click(); }} disabled={projectLoading}>{projectLoading ? "Indexing…" : "Project (Upload)…"}</button>
 							<button onClick={() => { CloseToolbarMenus(); void OpenLocalProject(); }} disabled={projectLoading || !sourceAccessSupported} title={!sourceAccessSupported ? "Source mode requires the File System Access API. Use Upload mode in this browser." : undefined}>Project (Source)…</button>
@@ -2219,7 +2371,7 @@ export default function App() {
 					{...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
 					onChange={(event) => void OpenProjectFiles(Array.from(event.target.files ?? []))}
 				/>
-				<input ref={fileRef} type="file" accept=".layout,text/plain" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void OpenFile(file); }} />
+				<input ref={fileRef} type="file" accept=".layout,text/plain" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void OpenFile(file); }} />
 				<input ref={dependencyFolderRef} type="file" multiple hidden {...({ webkitdirectory: "", directory: "" } as Record<string, string>)} onChange={(event) => void OpenDependencyFiles(Array.from(event.target.files ?? []))} />
 				<input ref={vanillaFolderRef} type="file" multiple hidden {...({ webkitdirectory: "", directory: "" } as Record<string, string>)} onChange={(event) => void OpenVanillaFiles(Array.from(event.target.files ?? []))} />
 				<div className="spacer" />
@@ -2310,12 +2462,13 @@ export default function App() {
 							</div>
 						</div>
 					) : (<>
-					<div className="nih-document-strip" aria-label="Open layout">
-						<div className="nih-document-tab" aria-current="page" title={activeProjectPath ?? fileName}>
-							<span className="nih-document-filename">{fileName}</span>
-							{dirty && <span className="nih-unsaved-dot" title="Unsaved changes">●</span>}
-						</div>
-					</div>
+					<LayoutTabs
+						items={openTabs.map((tab) => ({ id: tab.id, fileName: tab.fileName, folder: GetTabFolder(tab, openTabs), title: tab.projectPath ?? tab.fileName, dirty: tab.id === activeTabId ? dirty : IsTabDirty(tab) }))}
+						activeId={activeTabId}
+						onActivate={ActivateTab}
+						onClose={CloseTab}
+						onNew={StartBlankLayout}
+					/>
 					<div className="preview-header">
 						<div className="nih-mode-tabs" role="tablist" aria-label="Editor view">
 							<button role="tab" aria-selected={editorMode === "design"} onClick={() => setEditorMode("design")}>Design</button>
@@ -2422,6 +2575,34 @@ export default function App() {
 				</Dialog>
 			)}
 
+			{closingTabId && (
+				<Dialog
+					title="Save changes?"
+					hint="Esc to cancel"
+					onClose={() => setClosingTabId(null)}
+					footer={<>
+						<button onClick={() => setClosingTabId(null)}>Cancel</button>
+						<button className="danger" onClick={() => { setClosingTabId(null); RemoveTab(closingTabId); }}>Close without saving</button>
+						<button className="primary" onClick={() => void SaveAndCloseTab()}>{localSourceMode ? "Save and close" : "Export and close"}</button>
+					</>}
+				>
+					<p className="nih-dialog-subtitle"><strong>{fileName}</strong> has unsaved changes. Closing it without saving discards them.</p>
+				</Dialog>
+			)}
+			{discardRequest && (
+				<Dialog
+					title="Discard unsaved layouts?"
+					hint="Esc to cancel"
+					onClose={() => AnswerDiscardRequest(false)}
+					footer={<>
+						<button onClick={() => AnswerDiscardRequest(false)}>Cancel</button>
+						<button className="danger" onClick={() => AnswerDiscardRequest(true)}>Discard and open project</button>
+					</>}
+				>
+					<p className="nih-dialog-subtitle">Opening a project closes the layouts that are open now. These have unsaved changes:</p>
+					<ul className="nih-unsaved-list">{discardRequest.names.map((name, index) => <li key={index}>{name}</li>)}</ul>
+				</Dialog>
+			)}
 			{pendingLayoutOutput && (
 				<NativeCompatibilityReview
 					actionLabel={pendingLayoutOutput.action === "save" && localSourceMode ? "Save" : "Export"}
